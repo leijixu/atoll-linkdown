@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>链接下载</title>
+  <link rel="stylesheet" href="../../shared/dock.css">
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+  <main class="page">
+    <header class="head">
+      <div>
+        <h1>链接下载</h1>
+        <p class="sub">粘贴视频或网盘分享链接；解析和下载由本机 sidecar 完成。</p>
+      </div>
+      <span id="state" class="state">启动中</span>
+    </header>
+
+    <section class="card">
+      <label class="label" for="input">链接或分享文案</label>
+      <textarea id="input" rows="4" placeholder="例如：https://www.bilibili.com/video/BV... 或网盘分享链接"></textarea>
+      <div class="row">
+        <button id="detect" class="primary">识别链接</button>
+        <button id="parse">解析视频</button>
+        <button id="choose">选择下载目录</button>
+        <span id="download-dir" class="path"></span>
+      </div>
+      <p id="error" class="error" role="alert"></p>
+    </section>
+
+    <section id="detect-card" class="card hidden">
+      <h2>识别结果</h2>
+      <div id="detect-result"></div>
+    </section>
+
+    <section id="share-card" class="card hidden">
+      <h2>网盘分享</h2>
+      <p id="share-title" class="muted"></p>
+      <div id="share-entries" class="entries"></div>
+      <button id="share-download" class="primary">下载选中文件</button>
+    </section>
+
+    <section id="video-card" class="card hidden">
+      <h2>视频清晰度</h2>
+      <p id="video-title" class="muted"></p>
+      <div id="video-options" class="options"></div>
+      <button id="video-download" class="primary">下载选中清晰度</button>
+    </section>
+
+    <section id="task-card" class="card hidden">
+      <h2>当前任务</h2>
+      <div id="task"></div>
+    </section>
+
+    <section id="pan-card" class="card hidden">
+      <h2>网盘任务</h2>
+      <div id="pan-tasks"></div>
+    </section>
+  </main>
+  <script src="page.js"></script>
+</body>
+</html>

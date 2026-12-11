@@ -1,0 +1,15 @@
+# 第三方组件
+
+本仓的 Atoll 适配层、页面和测试使用 MIT 许可；随包 sidecar 和 SDK 保留各自许可证与版权声明。
+
+| 组件 | 固定版本／来源 | 许可与源码 |
+| --- | --- | --- |
+| link-downloader | `MoyerZhang-Claude/link-downloader` v2.7.0，commit `fb5fca2980622fa8afbbbd8cd6a38bf08c76b6fa`；`pan-engine.exe` 与无头 `link-core.exe` 由本仓构建脚本从该源码生成 | [GPL-3.0 原文](licenses/linkdown-gpl.txt)；[基线源码](https://github.com/MoyerZhang-Claude/link-downloader/tree/v2.7.0)；构建见 `plugins/linkdown/tools/` |
+| yt-dlp | 2026.11.23；link-core 的视频解析依赖 | [Unlicense 原文](licenses/yt-dlp.txt)；[源码](https://github.com/yt-dlp/yt-dlp) |
+| yt-dlp-ejs | 0.8.0；YouTube JS 运行时依赖 | [源码与许可证](https://github.com/yt-dlp/ejs) |
+| curl_cffi | 0.16.3；HTTP 指纹依赖 | [MIT 源码](https://github.com/lexiforest/curl_cffi) |
+| FFmpeg | yt-dlp FFmpeg-Builds `win64 gpl-shared`；只分发 `ffmpeg.exe`、`ffprobe.exe` 与 DLL | [GPL-3.0 原文](licenses/ffmpeg-gpl.txt)；[对应源码与构建](https://github.com/yt-dlp/FFmpeg-Builds) |
+| Atoll Node／浏览器 SDK | `vendor/atoll-sdk/`；插件清单与页面桥接 | [MIT 原文](licenses/atoll-sdk.txt)；[Atoll](https://github.com/Fish-under-sea/Atoll) |
+| Atoll shared/dock.css | `shared/dock.css`；沿用宿主页面基础样式 | [MIT 原文](licenses/atoll-sdk.txt)；[Atoll](https://github.com/Fish-under-sea/Atoll) |
+
+`pan-engine.exe` 与 `link-core.exe` 为 GPL-3.0 上游的独立构建；适配层仍为 MIT。发行包另以 `SHA256SUMS.txt` 记录摘要。运行时不会自动附带个人账号、Cookie、订阅或密钥。

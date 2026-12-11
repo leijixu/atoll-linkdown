@@ -1,0 +1,4 @@
+plugins/linkdown/service/
+plugins/linkdown/.tools/
+.work/
+dist/

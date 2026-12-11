@@ -1,0 +1,164 @@
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--url", required=True)
+    parser.add_argument("--data-dir", required=True)
+    parser.add_argument("--out", default="")
+    parser.add_argument("--download", action="store_true")
+    parser.add_argument("--option-index", type=int, default=-1)
+    parser.add_argument("--max-seconds", type=int, default=180)
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+    os.makedirs(args.data_dir, exist_ok=True)
+    temp = os.path.join(args.data_dir, "tmp")
+    os.makedirs(temp, exist_ok=True)
+    os.environ["APPDATA"] = args.data_dir
+    os.environ["PYTHONIOENCODING"] = "utf-8"
+    os.environ["TEMP"] = temp
+    os.environ["TMP"] = temp
+
+    if not getattr(sys, "frozen", False):
+        upstream = os.environ.get("LINKDOWN_UPSTREAM")
+        if upstream:
+            sys.path.insert(0, upstream)
+
+    from app import core
+    from app.config import Settings
+
+    settings = Settings.load()
+    settings.max_concurrent = 1
+    settings.fragment_threads = 1
+    settings.connections = 1
+    settings.proxy = ""
+    settings.cookie_mode = "none"
+    settings.save_cover = False
+    settings.embed_cover = False
+    settings.save_danmaku = False
+    settings.burn_danmaku = False
+    settings.save_subs = False
+    settings.subfolder = "none"
+    settings.filename_template = "title_quality"
+    settings.download_dir = args.out or os.path.join(args.data_dir, "downloads")
+
+    def log(level, message):
+        print(f"[{level}] {message}", file=sys.stderr, flush=True)
+
+    core.preload()
+    box = {}
+    done = threading.Event()
+
+    def ok(url, video):
+        box["video"] = video
+        done.set()
+
+    def error(url, message, raw):
+        box["error"] = {"message": message, "raw": raw[:1000]}
+        done.set()
+
+    def expand(url, collection):
+        box["expand"] = collection
+        done.set()
+
+    worker = core.Parser(lambda: settings, log, workers=1)
+    worker.submit(args.url, ok, error, expand, probe=False)
+    if not done.wait(args.max_seconds):
+        print(json.dumps({"ok": False, "error": "parse timeout"}, ensure_ascii=False))
+        os._exit(1)
+    worker.pool.shutdown(wait=False)
+
+    if "error" in box:
+        print(json.dumps({"ok": False, **box["error"]}, ensure_ascii=False))
+        os._exit(1)
+    if "expand" in box:
+        print(json.dumps({"ok": True, "expand": box["expand"]}, ensure_ascii=False))
+        os._exit(0)
+
+    video = box["video"]
+    result = {
+        "ok": True,
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "platform": video.platform,
+        "title": video.title,
+        "duration": video.duration,
+        "uploader": video.uploader,
+        "locked": video.locked,
+        "options": [
+            {
+                "label": option.label,
+                "tag": option.tag,
+                "format": option.format,
+                "kind": option.kind,
+                "res": option.res,
+                "size": option.size,
+                "streams": option.streams,
+            }
+            for option in video.options
+        ],
+    }
+
+    if args.download:
+        if args.option_index >= 0:
+            if args.option_index >= len(video.options):
+                print(json.dumps({"ok": False, "error": "清晰度索引超出范围"}, ensure_ascii=False))
+                os._exit(1)
+            option = video.options[args.option_index]
+        else:
+            videos = [row for row in video.options if row.kind == "video"]
+            option = min(videos, key=lambda row: (row.res or 99999, row.size or 0)) if videos else video.options[-1]
+        updates = []
+
+        def on_update(task):
+            updates.append(
+                {
+                    "status": task.status,
+                    "progress": round(task.progress, 3),
+                    "downloaded": task.downloaded,
+                    "total": task.total,
+                    "filepath": task.filepath,
+                    "error": task.error,
+                }
+            )
+
+        manager = core.DownloadManager(lambda: settings, on_update, log)
+        task = core.DownloadTask(video, option, settings.download_dir)
+        task.save_subs = False
+        task.save_danmaku = False
+        manager.add(task)
+        deadline = time.time() + args.max_seconds
+        while task.active and time.time() < deadline:
+            time.sleep(0.5)
+        if task.active:
+            manager.cancel(task)
+            result["download"] = {"ok": False, "error": "download timeout", "updates": updates[-10:]}
+            print(json.dumps(result, ensure_ascii=False))
+            os._exit(1)
+        result["download"] = {
+            "ok": task.status in ("done", "exists"),
+            "status": task.status,
+            "filepath": task.filepath,
+            "bytes": os.path.getsize(task.filepath) if task.filepath and os.path.exists(task.filepath) else 0,
+            "error": task.error,
+            "updates": updates[-10:],
+        }
+    print(json.dumps(result, ensure_ascii=False))
+    sys.stdout.flush()
+    os._exit(0 if result.get("download", {}).get("ok", True) else 1)
+
+
+if __name__ == "__main__":
+    main()
