@@ -1,0 +1,205 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {
+  RUNTIME_SCHEMA,
+  RuntimeInstallError,
+  createFfmpegRuntimeInstaller,
+  readRuntimeArchive,
+  validateRuntimeManifest,
+} from './ffmpeg-runtime.mjs';
+import {buildFfmpegRuntime, makeRuntimeTarGz} from '../../tools/build-ffmpeg-runtime.mjs';
+
+const archiveUrl = 'https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/ffmpeg-N-129784-test-win64-gpl-shared.tar.gz';
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+
+async function fixture(prefix = 'atoll-ffmpeg-runtime-') {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), prefix));
+  const input = path.join(root, 'input');
+  await fsp.mkdir(input);
+  await fsp.writeFile(path.join(input, 'ffmpeg.exe'), 'ffmpeg-test');
+  await fsp.writeFile(path.join(input, 'ffprobe.exe'), 'ffprobe-test');
+  await fsp.writeFile(path.join(input, 'avcodec-1.dll'), 'codec-test');
+  await fsp.writeFile(path.join(input, 'LICENSE.txt'), 'GPL test');
+  await fsp.writeFile(path.join(input, 'ffplay.exe'), 'must not ship');
+  const built = buildFfmpegRuntime({
+    input,
+    out: path.join(root, 'out'),
+    version: 'N-129784-test',
+    url: archiveUrl,
+  });
+  const manifest = JSON.parse(await fsp.readFile(built.manifest, 'utf8'));
+  const archive = await fsp.readFile(path.join(built.dist, built.file));
+  return {root, input, built, manifest, archive};
+}
+
+test('runtime builder is deterministic, verifies its archive and excludes ffplay', async t => {
+  const one = await fixture('atoll-ffmpeg-builder-a-');
+  const two = await fixture('atoll-ffmpeg-builder-b-');
+  t.after(async () => {
+    await fsp.rm(one.root, {recursive: true, force: true});
+    await fsp.rm(two.root, {recursive: true, force: true});
+  });
+  assert.equal(one.built.sha256, two.built.sha256);
+  assert.equal(one.built.bytes, two.built.bytes);
+  assert.equal(one.manifest.schema, RUNTIME_SCHEMA);
+  assert.equal(one.manifest.ffmpegVersion, 'N-129784-test');
+  assert.equal(one.manifest.files['ffmpeg.exe'].bytes, Buffer.byteLength('ffmpeg-test'));
+  assert.deepEqual(Object.keys(one.manifest.files).sort(), ['LICENSE.txt', 'avcodec-1.dll', 'ffmpeg.exe', 'ffprobe.exe']);
+  assert.equal(readRuntimeArchive(one.archive, one.manifest).get('ffmpeg.exe').toString(), 'ffmpeg-test');
+});
+
+test('installer downloads, checks SHA-256, installs atomically and avoids a second download', async t => {
+  const data = await fixture('atoll-ffmpeg-install-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  let calls = 0;
+  const phases = [];
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest: data.manifest,
+    fetchImpl: async (url, init) => {
+      calls += 1;
+      assert.equal(url, archiveUrl);
+      assert.equal(init.redirect, 'manual');
+      return new Response(data.archive, {status: 200, headers: {'content-length': String(data.archive.length)}});
+    },
+  });
+  assert.equal((await installer.status()).state, 'missing');
+  const installed = await installer.install({onProgress: row => phases.push(row.phase)});
+  assert.equal(installed.state, 'ready');
+  assert.equal(installed.alreadyInstalled, false);
+  assert.equal(await fsp.readFile(path.join(installed.path, 'ffmpeg.exe'), 'utf8'), 'ffmpeg-test');
+  assert.equal((await installer.install()).alreadyInstalled, true);
+  assert.equal(calls, 1);
+  assert.ok(phases.includes('download'));
+  assert.ok(phases.includes('verify'));
+  assert.ok(phases.includes('extract'));
+  assert.ok(phases.includes('install'));
+});
+
+test('installer resumes a partial archive with Range and verifies the final hash', async t => {
+  const data = await fixture('atoll-ffmpeg-range-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-range-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest: data.manifest,
+    fetchImpl: async (_url, init) => {
+      assert.match(init.headers.Range, /^bytes=\d+-$/);
+      const start = Number(init.headers.Range.slice(6, -1));
+      return new Response(data.archive.subarray(start), {status: 206});
+    },
+  });
+  const partDir = path.join(installer.runtimeRoot, 'downloads');
+  await fsp.mkdir(partDir, {recursive: true});
+  const split = Math.floor(data.archive.length / 2);
+  await fsp.writeFile(path.join(partDir, `${data.manifest.assetId}.tar.gz.part`), data.archive.subarray(0, split));
+  const installed = await installer.install();
+  assert.equal(installed.state, 'ready');
+  assert.equal(await fsp.readFile(path.join(installed.path, 'avcodec-1.dll'), 'utf8'), 'codec-test');
+});
+
+test('installer rejects a SHA mismatch and leaves no current runtime', async t => {
+  const data = await fixture('atoll-ffmpeg-integrity-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-integrity-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  const manifest = {...data.manifest, sha256: '0'.repeat(64)};
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest,
+    fetchImpl: async () => new Response(data.archive, {status: 200}),
+  });
+  await assert.rejects(installer.install(), error => error instanceof RuntimeInstallError && error.code === 'RUNTIME_INTEGRITY_FAILED');
+  assert.equal((await installer.status()).state, 'missing');
+  await assert.rejects(fsp.stat(path.join(installer.runtimeRoot, 'downloads', `${manifest.assetId}.tar.gz.part`)), {code: 'ENOENT'});
+});
+
+test('installer rejects redirects outside the release hosts', async t => {
+  const data = await fixture('atoll-ffmpeg-redirect-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-redirect-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest: data.manifest,
+    fetchImpl: async () => new Response(null, {status: 302, headers: {location: 'https://evil.example/runtime.tar.gz'}}),
+  });
+  await assert.rejects(installer.install(), error => error instanceof RuntimeInstallError && error.code === 'RUNTIME_URL_INVALID');
+  assert.equal((await installer.status()).state, 'missing');
+});
+
+test('manifest and archive reject unsafe or undeclared paths', async t => {
+  const data = await fixture('atoll-ffmpeg-paths-');
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+  });
+  assert.throws(
+    () => validateRuntimeManifest({...data.manifest, url: 'http://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/x.tar.gz'}),
+    error => error instanceof RuntimeInstallError && error.code === 'RUNTIME_URL_INVALID',
+  );
+  assert.throws(
+    () => validateRuntimeManifest({
+      ...data.manifest,
+      files: {...data.manifest.files, '../evil.dll': {bytes: 1, sha256: hash(Buffer.from('x'))}},
+    }),
+    error => error instanceof RuntimeInstallError && error.code === 'RUNTIME_MANIFEST_INVALID',
+  );
+  const source = new Map([
+    ['ffmpeg.exe', Buffer.from('ffmpeg')],
+    ['ffprobe.exe', Buffer.from('ffprobe')],
+    ['LICENSE.txt', Buffer.from('license')],
+    ['../evil.dll', Buffer.from('evil')],
+  ]);
+  const archive = makeRuntimeTarGz(source);
+  const manifest = {
+    schema: 1,
+    assetId: 'ffmpeg-path-test',
+    ffmpegVersion: 'test',
+    platform: 'windows-x86_64',
+    url: archiveUrl,
+    bytes: archive.length,
+    sha256: hash(archive),
+    files: Object.fromEntries(['ffmpeg.exe', 'ffprobe.exe', 'LICENSE.txt'].map(name => [name, {
+      bytes: source.get(name).length,
+      sha256: hash(source.get(name)),
+    }])),
+  };
+  assert.throws(
+    () => readRuntimeArchive(archive, manifest),
+    error => error instanceof RuntimeInstallError && error.code === 'RUNTIME_ARCHIVE_INVALID',
+  );
+});
+
+test('status detects a tampered installed runtime', async t => {
+  const data = await fixture('atoll-ffmpeg-tamper-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-tamper-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest: data.manifest,
+    fetchImpl: async () => new Response(data.archive, {status: 200}),
+  });
+  const installed = await installer.install();
+  await fsp.writeFile(path.join(installed.path, 'ffmpeg.exe'), 'x'.repeat(Buffer.byteLength('ffmpeg-test')));
+  const status = await installer.status();
+  assert.equal(status.state, 'invalid');
+  assert.match(status.error, /SHA-256/);
+});

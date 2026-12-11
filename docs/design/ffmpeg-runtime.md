@@ -1,6 +1,6 @@
 # ffmpeg runtime 首次下载设计
 
-状态：设计完成，尚未实现。  
+状态：runtime 资产构建器和 SHA-256 校验安装器已实现；页面、backend 触发和 `link-core --ffmpeg-dir` 尚未接入。
 目标版本：`0.2.x` 后续补丁。
 
 ## 结论
@@ -53,7 +53,10 @@ LICENSE.txt
 
 ## 体积与磁盘
 
-当前测量的 ffmpeg 文件（含许可证）约 `188.01 MB`。从 `0.1.0` 完整包与 `0.2.0` 候选包的体积差推算，压缩后约 `80.1 MB`；这是推算值，正式设计评审前必须实测 tar.gz。
+当前测量的 ffmpeg 文件（含许可证）约 `188.01 MB`。实际 runtime tar.gz 为
+`80,091,820 B`，SHA-256
+`b8a8ee96e7a03a505b82fe85e17010d16a111170ebc262fe3fdf2f8bf801a0dd`。
+用同一 ffmpeg 目录重复构建会得到相同大小和 SHA-256。
 
 下载与解包同时存在时，预留至少：
 
@@ -172,6 +175,44 @@ ffmpeg-source-info.json
 - link-core 契约：`--ffmpeg-dir` 有/无、目录缺 `ffprobe.exe`、路径是相对路径、目录是链接时都拒绝。
 - Atoll 实机：删除 runtime，从页面触发下载，完成后下载一个需要合并的视频；重启 Atoll 后仍识别 ready，不重复下载。
 - 失败演练：下载中断、SHA 改一位、磁盘不足、取消、旧 `current.json` 指向不存在目录。
+
+当前测试入口：
+
+```powershell
+node --test plugins\linkdown\ffmpeg-runtime.test.mjs
+```
+
+已覆盖构建确定性、SHA 错误、Range 续传、跳转白名单、路径穿越、未声明文件、重复安装跳过和安装后篡改检测。真实 runtime 资产也已在临时数据目录完成下载模拟、解包、逐文件校验和原子安装；测试后已删除临时安装目录。
+
+## 当前实现入口
+
+资产构建器：
+
+```powershell
+node tools\build-ffmpeg-runtime.mjs `
+  --input <ffmpeg构建目录\bin> `
+  --license <ffmpeg构建目录\LICENSE.txt> `
+  --out <新绝对输出目录> `
+  --version N-129784-gdbae3e20a8-20261210 `
+  --url https://github.com/leijixu/atoll-linkdown/releases/download/v<tag>/<资产名>.tar.gz
+```
+
+安装器：
+
+```javascript
+import {createFfmpegRuntimeInstaller} from './ffmpeg-runtime.mjs';
+
+const installer = createFfmpegRuntimeInstaller({
+  dataDirectory: context.dataDirectory,
+  manifest,
+});
+const current = await installer.status();
+if (current.state !== 'ready') {
+  await installer.install({onProgress: row => console.error(row)});
+}
+```
+
+安装器只使用 Node 内置模块；下载、校验、解包和写入都发生在插件数据目录，不修改 Atoll 插件安装目录。
 
 ## 发布顺序
 

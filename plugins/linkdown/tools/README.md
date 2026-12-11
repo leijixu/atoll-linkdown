@@ -39,7 +39,24 @@ pwsh -File plugins\linkdown\tools\build-ffmpeg.ps1 -Zip <ffmpeg-master-latest-wi
 `ffplay` 和 HTML 文档。当前实测 9 个必需文件约 187.98 MB，最大
 `avcodec-63.dll` 约 117.71 MB，低于 Atoll 单文件 128 MB 限制。
 
-## 4. npm 候选包（无 ffmpeg）
+## 4. ffmpeg runtime 资产
+
+从已经构建好的 `ffmpeg` 目录生成可独立下载的 runtime：
+
+```powershell
+node tools\build-ffmpeg-runtime.mjs `
+  --input <ffmpeg构建目录\bin> `
+  --license <ffmpeg构建目录\LICENSE.txt> `
+  --out G:\codex\atoll-linkdown-ffmpeg-runtime-0.2.1 `
+  --version N-129784-gdbae3e20a8-20261210 `
+  --url https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/<资产名>.tar.gz
+```
+
+输出确定性 tar.gz、`runtime-manifest.json` 和 `.sha256`。构建器只收
+`ffmpeg.exe`、`ffprobe.exe`、`*.dll` 和 `LICENSE.txt`，不包含 `ffplay.exe`。
+安装器实现在 `plugins/linkdown/ffmpeg-runtime.mjs`，当前只提供 API，未接 UI。
+
+## 5. npm 候选包（无 ffmpeg）
 
 Atoll 第三方 npm 通道直接解包 tarball 根部的 `package/` 内容，不读取其中的
 `.atoll-plugin`。候选构建器会生成对应的 `plugin.json`、npm `package.json` 和
@@ -54,7 +71,7 @@ node tools\build-npm-candidate.mjs `
 
 输出：`atoll-plugin-linkdown-0.2.0.tgz` 与 `SHA256SUMS.txt`。
 
-## 5. 完整发行包
+## 6. 完整发行包
 
 ```powershell
 node tools\build-release.mjs `
