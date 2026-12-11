@@ -1,6 +1,6 @@
 # Atoll Linkdown
 
-第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前是 `0.1.0` 最小闭环版本，不是 Atoll 官方插件。
+第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.2.0` npm 候选包，不是 Atoll 官方插件。
 
 ## 上游与归属
 
@@ -15,15 +15,15 @@
 - 已接入：通用视频解析/清晰度下载；Mega 公开分享文件下载。
 - 未接入或未验收：B站主页/收藏夹批量选集、图文帖、百度/夸克/123 真实分享、整个文件夹下载、Telegram、磁力/种子文件选择。
 
-## 安装状态
+## 分发状态
 
-当前测试的 Atoll 3.0.1 第三方插件页只提供 npm registry 搜索，没有显示本地 `.atoll-plugin` 导入入口。因此 `0.1.0` 目前是测试版，尚未提供普通用户的一键安装路径。
+- `0.1.0`：完整的 GitHub Release 包，包含 ffmpeg；适合维护者验收，不适合直接发 npm。
+- `0.2.0`：无 ffmpeg 的 npm 候选包 `atoll-plugin-linkdown-0.2.0.tgz`，`36,685,796 B`。已在 Atoll 3.0.1 隔离 home 中完成第三方 npm 搜索、安装、启动和 Mega 识别；**尚未发布到公共 npm**。
+- npm 候选包不包含 ffmpeg，只用于验证分发和安装链路。需要音视频合并、剪辑或转码的视频下载仍依赖后续的首装 runtime；方案见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
-- 隔离测试和维护者验收使用 [`docs/testing/atoll-smoke.md`](docs/testing/atoll-smoke.md)，不要对真实 `.atoll` home 手工改配置。
-- 正式用户安装要等 Atoll 提供本地包导入，或本仓提供符合体积限制的 npm 分发。
-- 第三方插件没有官方 catalog 的自动更新保证。
+隔离宿主验收使用 [`docs/testing/atoll-thirdparty-npm.md`](docs/testing/atoll-thirdparty-npm.md)，不要对真实 `.atoll` home 手工改配置。第三方插件没有官方 catalog 的自动更新保证。
 
-首版范围与验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)。
+验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md) 和 [`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)。
 
 ## 构建
 
@@ -39,15 +39,21 @@ pwsh -File plugins\linkdown\tools\build-link-core.ps1 `
   -Python <Python3.14>
 pwsh -File plugins\linkdown\tools\build-ffmpeg.ps1 -Zip <ffmpeg gpl-shared zip>
 
-# 2. 打包并校验
+# 2. 完整 GitHub Release 包（含 ffmpeg）
 node tools\build-release.mjs `
   --out G:\codex\atoll-linkdown-release `
   --linkdown plugins\linkdown\service `
   --version 0.1.0
 node tools\verify-release.mjs --dist G:\codex\atoll-linkdown-release\dist
+
+# 3. 无 ffmpeg 的 npm 候选包
+node tools\build-npm-candidate.mjs `
+  --out G:\codex\atoll-linkdown-npm-candidate-v0.2.0 `
+  --linkdown plugins\linkdown\service `
+  --version 0.2.0
 ```
 
-发行包内包含 `linkdown.atoll-plugin`、`stable.json` 和 `SHA256SUMS.txt`。sidecar 二进制不进入 git。
+完整包内包含 `linkdown.atoll-plugin`、`stable.json` 和 `SHA256SUMS.txt`。npm 候选包是 Atoll 第三方通道要求的 `package/plugin.json` 结构，并在打包后自动校验清单、摘要和“无 ffmpeg”约束。sidecar 二进制不进入 git。
 
 ## 许可证
 

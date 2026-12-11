@@ -39,7 +39,22 @@ pwsh -File plugins\linkdown\tools\build-ffmpeg.ps1 -Zip <ffmpeg-master-latest-wi
 `ffplay` 和 HTML 文档。当前实测 9 个必需文件约 187.98 MB，最大
 `avcodec-63.dll` 约 117.71 MB，低于 Atoll 单文件 128 MB 限制。
 
-## 4. 打包
+## 4. npm 候选包（无 ffmpeg）
+
+Atoll 第三方 npm 通道直接解包 tarball 根部的 `package/` 内容，不读取其中的
+`.atoll-plugin`。候选构建器会生成对应的 `plugin.json`、npm `package.json` 和
+确定性 tar.gz，并在返回前校验清单摘要、sidecar 和 ffmpeg 缺失约束：
+
+```powershell
+node tools\build-npm-candidate.mjs `
+  --out G:\codex\atoll-linkdown-npm-candidate-v0.2.0 `
+  --linkdown plugins\linkdown\service `
+  --version 0.2.0
+```
+
+输出：`atoll-plugin-linkdown-0.2.0.tgz` 与 `SHA256SUMS.txt`。
+
+## 5. 完整发行包
 
 ```powershell
 node tools\build-release.mjs `

@@ -8,7 +8,7 @@
 | yt-dlp | 2026.11.23；link-core 的视频解析依赖 | [Unlicense 原文](licenses/yt-dlp.txt)；[源码](https://github.com/yt-dlp/yt-dlp) |
 | yt-dlp-ejs | 0.8.0；YouTube JS 运行时依赖 | [源码与许可证](https://github.com/yt-dlp/ejs) |
 | curl_cffi | 0.16.3；HTTP 指纹依赖 | [MIT 源码](https://github.com/lexiforest/curl_cffi) |
-| FFmpeg | yt-dlp FFmpeg-Builds `win64 gpl-shared`；只分发 `ffmpeg.exe`、`ffprobe.exe` 与 DLL | [GPL-3.0 原文](licenses/ffmpeg-gpl.txt)；[对应源码与构建](https://github.com/yt-dlp/FFmpeg-Builds) |
+| FFmpeg | yt-dlp FFmpeg-Builds `win64 gpl-shared`，当前验收构建 `N-129784-gdbae3e20a8-20261210`；`0.1.0` 完整包随附 `ffmpeg.exe`、`ffprobe.exe` 与 DLL，`0.2.0` npm 候选包改为后续按固定 SHA-256 下载 | [GPL-3.0 原文](licenses/ffmpeg-gpl.txt)；[构建来源](https://github.com/yt-dlp/FFmpeg-Builds)；公开发行前须补对应源码包或书面要约，见 `docs/design/ffmpeg-runtime.md` |
 | Atoll Node／浏览器 SDK | `vendor/atoll-sdk/`；插件清单与页面桥接 | [MIT 原文](licenses/atoll-sdk.txt)；[Atoll](https://github.com/Fish-under-sea/Atoll) |
 | Atoll shared/dock.css | `shared/dock.css`；沿用宿主页面基础样式 | [MIT 原文](licenses/atoll-sdk.txt)；[Atoll](https://github.com/Fish-under-sea/Atoll) |
 

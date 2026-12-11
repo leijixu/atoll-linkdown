@@ -4,7 +4,7 @@ Atoll 插件适配层，调用两个本机 sidecar。首版只接入“视频 + 
 
 - `service/pan-engine.exe`：网盘分享引擎。当前适配层只验收了 Mega 公开分享；百度/夸克/123 未完成真实样本验收。该上游引擎还包含磁力、Telegram 等实现，但当前插件没有接入对应页面或命令。
 - `service/link-core.exe`：上游视频解析/下载核心的无头构建。
-- `service/ffmpeg/`：gpl-shared 构建的 `ffmpeg.exe`、`ffprobe.exe` 和运行库。
+- `service/ffmpeg/`（可选）：完整包可随附 gpl-shared 构建的 `ffmpeg.exe`、`ffprobe.exe` 和运行库；`0.2.0` npm 候选包不分发该目录，后续改为首次按 SHA-256 下载到插件数据目录。
 
 ## 首版范围
 
@@ -14,4 +14,4 @@ Atoll 插件适配层，调用两个本机 sidecar。首版只接入“视频 + 
 适配层、页面和测试使用 MIT；sidecar 保留上游 GPL-3.0 许可，发行包内附
 `licenses/linkdown-gpl.txt`、`licenses/ffmpeg-gpl.txt` 和对应源码说明。
 
-构建与开发步骤见 `tools/README.md`，上游锁定见 `UPSTREAM.md`。
+构建与开发步骤见 `tools/README.md`，上游锁定见 `UPSTREAM.md`，ffmpeg 分离方案见仓库根目录的 `docs/design/ffmpeg-runtime.md`。
