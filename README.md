@@ -15,11 +15,13 @@
 - 已接入：通用视频解析/清晰度下载；Mega 公开分享文件下载。
 - 未接入或未验收：B站主页/收藏夹批量选集、图文帖、百度/夸克/123 真实分享、整个文件夹下载、Telegram、磁力/种子文件选择。
 
-## 安装
+## 安装状态
 
-1. 从本仓 GitHub Release 下载 `linkdown.atoll-plugin` 和同名 `SHA256SUMS.txt`。
-2. 在 Atoll 的「插件」页导入 `.atoll-plugin`，启用后按需启动 sidecar。
-3. 第三方插件没有官方 catalog 的自动更新保证；升级时重新下载并导入新包。
+当前测试的 Atoll 3.0.1 第三方插件页只提供 npm registry 搜索，没有显示本地 `.atoll-plugin` 导入入口。因此 `0.1.0` 目前是测试版，尚未提供普通用户的一键安装路径。
+
+- 隔离测试和维护者验收使用 [`docs/testing/atoll-smoke.md`](docs/testing/atoll-smoke.md)，不要对真实 `.atoll` home 手工改配置。
+- 正式用户安装要等 Atoll 提供本地包导入，或本仓提供符合体积限制的 npm 分发。
+- 第三方插件没有官方 catalog 的自动更新保证。
 
 首版范围与验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)。
 
