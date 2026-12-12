@@ -60,7 +60,7 @@ function readArchive(bytes) {
   return files;
 }
 
-export function verifyArchive(bytes) {
+export function verifyArchive(bytes, {requireFfmpeg = true} = {}) {
   const files = readArchive(bytes);
   check(files.has('plugin.json'), '插件清单缺失');
   const manifest = JSON.parse(files.get('plugin.json').toString('utf8'));
@@ -87,16 +87,27 @@ export function verifyArchive(bytes) {
       check(files.has(relative), `页面资源缺失：${relative}`);
     }
   }
-  for (const name of [
+  const required = [
     'service/link-core.exe',
     'service/pan-engine.exe',
-    'service/ffmpeg/ffmpeg.exe',
-    'service/ffmpeg/ffprobe.exe',
     'shared/dock.css',
     'bridge.js',
     'plugins/linkdown/sdk.mjs',
-  ]) {
+    'plugins/linkdown/ffmpeg-runtime.mjs',
+    'plugins/linkdown/ffmpeg-runtime.json',
+  ];
+  for (const name of required) {
     check(files.has(name), `发行资源缺失：${name}`);
+  }
+  const ffmpegFiles = [...files.keys()].filter(name => name.startsWith('service/ffmpeg/'));
+  if (requireFfmpeg) {
+    for (const name of ['service/ffmpeg/ffmpeg.exe', 'service/ffmpeg/ffprobe.exe']) {
+      check(files.has(name), `发行资源缺失：${name}`);
+    }
+    check(ffmpegFiles.some(name => /\.dll$/i.test(name)), '完整包缺少 ffmpeg 运行时 DLL');
+    check(ffmpegFiles.some(name => /\/LICENSE\.txt$/i.test(name)), '完整包缺少 ffmpeg LICENSE.txt');
+  } else {
+    check(ffmpegFiles.length === 0, 'npm 候选包不应包含 service/ffmpeg/');
   }
   return {
     id: manifest.id,
@@ -104,13 +115,39 @@ export function verifyArchive(bytes) {
     files: files.size,
     bytes: bytes.length,
     sha256: hash(bytes),
+    ffmpeg: ffmpegFiles.length > 0 ? 'bundled' : 'runtime-on-demand',
   };
+}
+
+/** 校验 npm 候选包：tarball 结构 → 内嵌 .atoll-plugin → 插件树 → bin/install.mjs 的 SHA。 */
+export async function verifyNpmCandidate({dist}) {
+  const {readTarGz} = await import('./build-npm-candidate.mjs');
+  const sums = fs.readFileSync(path.join(dist, 'SHA256SUMS.txt'), 'utf8').trim();
+  const match = /^([a-f0-9]{64})  ([^\s]+\.tgz)$/.exec(sums);
+  check(match, 'npm 候选包摘要列表格式无效');
+  const tarball = fs.readFileSync(path.join(dist, match[2]));
+  check(hash(tarball) === match[1], 'npm 候选包摘要与文件不一致');
+  check(tarball.length < 100 * 1024 * 1024, 'npm 候选包超过 100MB 上限');
+  const files = readTarGz(tarball);
+  const npm = JSON.parse(files.get('package.json').toString('utf8'));
+  check(/^(?:@[a-z0-9][a-z0-9._-]*\/)?atoll-plugin-[a-z0-9][a-z0-9._-]*$/.test(npm.name), 'npm 包名不是 atoll-plugin-<名字> 或 @scope/atoll-plugin-<名字>');
+  const binName = npm.name.split('/').pop();
+  check(npm.bin?.[binName] === 'bin/install.mjs', `npm 包缺少 ${binName} → bin/install.mjs`);
+  const plugin = files.get('linkdown.atoll-plugin');
+  check(plugin, 'npm 包缺少 linkdown.atoll-plugin');
+  const result = verifyArchive(plugin, {requireFfmpeg: false});
+  const fileStem = npm.name.replace(/^@/, '').replace(/\//g, '-');
+  check(match[2] === `${fileStem}-${result.version}.tgz`, 'npm 包文件名/版本与插件版本不一致');
+  const installer = files.get('bin/install.mjs').toString('utf8');
+  check(installer.includes(result.sha256), 'bin/install.mjs 的 SHA-256 与插件归档不一致');
+  return {scope: 'local-artifacts-only', npm: {name: npm.name, version: npm.version, bytes: tarball.length, sha256: hash(tarball)}, plugins: [result]};
 }
 
 export function verifyRelease({dist}) {
   const catalog = JSON.parse(fs.readFileSync(path.join(dist, 'stable.json'), 'utf8'));
   check(catalog.schema === 1 && Array.isArray(catalog.plugins) && catalog.plugins.length === 1, '目录格式无效');
   const entry = catalog.plugins[0];
+  check(typeof entry.url === 'string' && /^https:\/\/github\.com\/leijixu\/atoll-linkdown\/releases\/download\/[^/]+\/linkdown\.atoll-plugin$/.test(entry.url), '目录下载地址不是本仓库 Release 直链');
   const name = 'linkdown.atoll-plugin';
   const bytes = fs.readFileSync(path.join(dist, name));
   const result = verifyArchive(bytes);
@@ -128,9 +165,15 @@ export function verifyRelease({dist}) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const options = {};
   for (let i = 2; i < process.argv.length; i += 2) {
-    check(process.argv[i] === '--dist' && process.argv[i + 1], '参数：--dist <目录>');
-    options.dist = path.resolve(process.argv[i + 1]);
+    check(['--dist', '--npm-dist'].includes(process.argv[i]) && process.argv[i + 1], '参数：--dist <完整包目录> | --npm-dist <npm候选目录>');
+    options[process.argv[i].slice(2).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = path.resolve(process.argv[i + 1]);
   }
-  check(options.dist, '必须指定 --dist');
-  console.log(JSON.stringify(verifyRelease(options), null, 2));
+  check(options.dist || options.npmDist, '必须指定 --dist 或 --npm-dist');
+  if (options.npmDist) {
+    const result = await verifyNpmCandidate({dist: options.npmDist});
+    process.exitCode = 0;
+    console.log(JSON.stringify(result, null, 2));
+  } else {
+    console.log(JSON.stringify(verifyRelease(options), null, 2));
+  }
 }

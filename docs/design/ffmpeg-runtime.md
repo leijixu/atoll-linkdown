@@ -92,7 +92,18 @@ LICENSE.txt
 
 不在安装、激活或 Mega-only 使用时下载。
 
-用户第一次请求视频下载时：
+### 首次需要时自动安装（0.2.2 起）
+
+`createRuntimeAvailability`（`ffmpeg-runtime.mjs`）负责“按需 + 回退”，`startVideo` 只对**需要合并/转码的下载**调用它：
+
+1. 判断 `optionNeedsFfmpeg`：多流合并（`streams.length > 1`）、`a+b`/`bestvideo` 选择器、`convert`（FLAC/MP3）为 true；
+   解析、Mega 网盘、单流清晰度一律不触发。
+2. `ensure({needed:true, waitMs:90s})`：已 ready 直接返回；否则单飞执行下载→校验→解包→原子安装。
+3. 等待超时只放弃等待（返回 `timeout`，后台继续）；下载/校验/磁盘失败返回 `install-failed`，**不抛异常**。
+4. 未就绪时 link-core 带 `--no-ffmpeg`：需要合并/转码的清晰度被明确拒绝（`download.needsFfmpeg=true`），
+   页面显示“已降级，Mega 与解析不受影响”。单测：`node --test plugins\linkdown\ffmpeg-availability.test.mjs`。
+
+页面同时保留手动“视频合并组件”卡片和“下载组件”按钮，作为重试入口：
 
 1. 插件页显示“视频合并组件”卡片，包含状态、版本、压缩大小、解包后大小和 SHA 提示。
 2. 用户点击“下载组件”后，页面先确认下载体积；确认后调用 `linkdown.runtimeInstall`。

@@ -4,55 +4,9 @@ import {createHash} from 'node:crypto';
 import {deflateRawSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {crc32} from './crc32.mjs';
+import {copyDir, fail, hash, inventory, PLUGIN_ID as pluginId, PLUGIN_NAME as pluginName, stagePlugin, walkFiles} from './plugin-package.mjs';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const pluginId = 'leijixu.linkdown';
-const pluginName = '链接下载';
 const pluginVersionDefault = '0.1.0';
-const storageDirectory = '.plugin.leijixu.linkdown';
-const pluginSource = path.join(root, 'plugins', 'linkdown');
-const sdkRoot = path.join(root, 'vendor', 'atoll-sdk');
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-
-function fail(message) {
-  throw Error(message);
-}
-
-function copyFile(source, target) {
-  if (!fs.existsSync(source) || !fs.statSync(source).isFile()) fail(`缺少文件：${source}`);
-  fs.mkdirSync(path.dirname(target), {recursive: true});
-  fs.copyFileSync(source, target);
-}
-
-function copyDir(source, target, skip = () => false) {
-  for (const item of fs.readdirSync(source, {withFileTypes: true})) {
-    if (skip(item)) continue;
-    const from = path.join(source, item.name);
-    const to = path.join(target, item.name);
-    if (item.isDirectory()) {
-      fs.mkdirSync(to, {recursive: true});
-      copyDir(from, to, skip);
-    } else if (item.isFile()) {
-      copyFile(from, to);
-    } else {
-      fail(`资源树包含链接：${from}`);
-    }
-  }
-}
-
-function inventory(directory, relative = '') {
-  const files = {};
-  for (const item of fs.readdirSync(path.join(directory, relative), {withFileTypes: true})) {
-    const name = relative ? `${relative}/${item.name}` : item.name;
-    if (item.isDirectory()) Object.assign(files, inventory(directory, name));
-    else if (item.isFile() && name !== 'plugin.json') {
-      files[name] = hash(fs.readFileSync(path.join(directory, name)));
-    } else if (!item.isFile()) {
-      fail(`资源树包含链接：${name}`);
-    }
-  }
-  return files;
-}
 
 function archive(directory) {
   const rows = [];
@@ -120,11 +74,16 @@ function build(options) {
   }
 
   const service = path.resolve(options.linkdown);
-  for (const name of ['link-core.exe', 'pan-engine.exe']) {
-    if (!fs.existsSync(path.join(service, name))) fail(`sidecar 缺少 ${name}`);
-  }
   for (const name of ['ffmpeg.exe', 'ffprobe.exe']) {
     if (!fs.existsSync(path.join(service, 'ffmpeg', name))) fail(`sidecar 缺少 ffmpeg/${name}`);
+  }
+  // 完整离线包必须带齐 ffmpeg runtime 的整目录；缺 DLL 的“半个 runtime”会让 link-core
+  // 校验通过却在合并时崩，构造上直接拒绝。LICENSE.txt 是 GPL-3.0 义务的一部分。
+  const ffmpegDir = path.join(service, 'ffmpeg');
+  const dlls = fs.readdirSync(ffmpegDir, {withFileTypes: true}).filter(item => item.isFile() && /^[A-Za-z0-9_-]+\.dll$/i.test(item.name));
+  if (!dlls.length) fail('sidecar ffmpeg 目录缺少运行时 DLL（至少一个 *.dll）');
+  if (!fs.readdirSync(ffmpegDir).some(name => /^LICENSE\.txt$/i.test(name))) {
+    fail('sidecar ffmpeg 目录缺少 LICENSE.txt（GPL-3.0 义务）');
   }
 
   const out = path.resolve(options.out);
@@ -134,33 +93,9 @@ function build(options) {
   fs.mkdirSync(stageRoot, {recursive: true});
   fs.mkdirSync(dist, {recursive: true});
 
-  copyDir(pluginSource, path.join(stageRoot, 'plugins', 'linkdown'), item =>
-    item.name === 'tools' || item.name.includes('.test.')
-  );
-  copyFile(path.join(root, 'shared', 'dock.css'), path.join(stageRoot, 'shared', 'dock.css'));
-  copyFile(path.join(sdkRoot, 'node', 'plugin.mjs'), path.join(stageRoot, 'plugins', 'linkdown', 'sdk.mjs'));
-  copyFile(path.join(sdkRoot, 'browser', 'bridge.js'), path.join(stageRoot, 'bridge.js'));
-  copyDir(path.join(root, 'licenses'), path.join(stageRoot, 'licenses'));
-  copyFile(path.join(root, 'LICENSE'), path.join(stageRoot, 'LICENSE'));
-  copyFile(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(stageRoot, 'THIRD_PARTY_NOTICES.md'));
-  copyFile(path.join(service, 'link-core.exe'), path.join(stageRoot, 'service', 'link-core.exe'));
-  copyFile(path.join(service, 'pan-engine.exe'), path.join(stageRoot, 'service', 'pan-engine.exe'));
-  copyDir(path.join(service, 'ffmpeg'), path.join(stageRoot, 'service', 'ffmpeg'));
-
-  const manifest = {
-    schema: 1,
-    id: pluginId,
-    name: pluginName,
-    version,
-    hostApi: 1,
-    platforms: ['windows-x86_64'],
-    storage: {directory: storageDirectory, dataSchema: 1},
-    behaviors: {autostart: false},
-    backend: {runtime: 'node', entry: 'plugins/linkdown/backend.mjs'},
-    capabilities: ['storage', 'network', 'services', 'dialogs'],
-    pages: [{id: 'main', title: pluginName, entry: 'plugins/linkdown/page.html'}],
-    files: {},
-  };
+  // 与 npm 候选包共用同一份装配规则，只有 ffmpeg 这一层不同。
+  const manifest = stagePlugin({stageRoot, version, service});
+  copyDir(ffmpegDir, path.join(stageRoot, 'service', 'ffmpeg'));
   fs.writeFileSync(path.join(stageRoot, 'README.md'), [
     `# ${pluginName}`,
     '',
@@ -168,13 +103,20 @@ function build(options) {
     '',
     '在 Atoll 的「插件」页导入 `.atoll-plugin` 后启用。首版只接入视频与 Mega 公开分享。',
     '',
+    '完整离线包自带 ffmpeg（`service/ffmpeg/`），视频合并、转码开箱可用，不需要联网下载 runtime。',
+    'npm 候选包不含 ffmpeg，首次需要合并时按固定 SHA-256 下载 runtime 到插件数据目录。',
+    '',
     '数据根由宿主解析，目录为 `.plugin.leijixu.linkdown`；不随包分发账号、Cookie 或密钥。',
     '',
   ].join('\n'));
   manifest.files = inventory(stageRoot);
   fs.writeFileSync(path.join(stageRoot, 'plugin.json'), JSON.stringify(manifest, null, 2) + '\n');
-
   const file = 'linkdown.atoll-plugin';
+  // 官网目录里的下载地址可被覆盖：默认指向与包版本一致的 tag；正式发布前由 --release-url 指定真实 tag。
+  const releaseUrl = options.releaseUrl || `https://github.com/leijixu/atoll-linkdown/releases/download/v${version}/${file}`;
+  if (!/^https:\/\/github\.com\/leijixu\/atoll-linkdown\/releases\/download\/[^/]+\/linkdown\.atoll-plugin$/.test(releaseUrl)) {
+    fail('--release-url 必须是本仓库 Release 的 linkdown.atoll-plugin 直链');
+  }
   const bytes = archive(stageRoot);
   fs.writeFileSync(path.join(dist, file), bytes);
   const catalog = {
@@ -187,7 +129,7 @@ function build(options) {
       version,
       hostApi: 1,
       platform: 'windows-x86_64',
-      url: `https://github.com/leijixu/atoll-linkdown/releases/download/v${version}/${file}`,
+      url: releaseUrl,
       sha256: hash(bytes),
       bytes: bytes.length,
       dependencies: ['Atoll >= 3.0.0', 'Node.js 24（宿主提供）'],
@@ -195,17 +137,34 @@ function build(options) {
   };
   fs.writeFileSync(path.join(dist, 'stable.json'), JSON.stringify(catalog, null, 2) + '\n');
   fs.writeFileSync(path.join(dist, 'SHA256SUMS.txt'), `${hash(bytes)}  ${file}\n`);
-  return {dist, plugins: catalog.plugins};
+  const ffmpegFiles = walkFiles(stageRoot).filter(([name]) => name.startsWith('service/ffmpeg/'));
+  const result = {
+    dist,
+    file,
+    version,
+    bytes: bytes.length,
+    sha256: hash(bytes),
+    ffmpegBytes: ffmpegFiles.reduce((total, [, body]) => total + body.length, 0),
+    releaseUrl,
+    plugins: catalog.plugins,
+  };
+  fs.writeFileSync(path.join(out, 'release-build.json'), JSON.stringify(result, null, 2) + '\n');
+  return result;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const options = {};
   for (let i = 2; i < process.argv.length; i += 2) {
     const key = process.argv[i];
-    if (!['--out', '--version', '--linkdown'].includes(key) || !process.argv[i + 1]) {
-      fail('参数：--out <目录> --linkdown <sidecar目录> [--version x.y.z]');
+    const value = process.argv[i + 1];
+    if (!['--out', '--version', '--linkdown', '--release-url'].includes(key) || !value) {
+      fail('参数：--out <目录> --linkdown <sidecar目录> [--version x.y.z] [--release-url <Release直链>]');
     }
-    options[key.slice(2)] = ['--version'].includes(key) ? process.argv[i + 1] : path.resolve(process.argv[i + 1]);
+    if (key === '--version' || key === '--release-url') {
+      options[key === '--version' ? 'version' : 'releaseUrl'] = value;
+    } else {
+      options[key === '--out' ? 'out' : 'linkdown'] = path.resolve(value);
+    }
   }
   console.log(JSON.stringify(build(options), null, 2));
 }

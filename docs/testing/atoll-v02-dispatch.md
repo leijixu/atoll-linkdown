@@ -1,0 +1,99 @@
+# Atoll Linkdown 0.2 分发验证记录（2026-12-12）
+
+本文件记录 v0.2 分发阶段实际做了什么、验证到什么程度、哪些结论**不能**从现有证据推出。
+
+## 1. npm 样本包拆解
+
+- 拉取 `@fish-under-sea/atoll-plugin-feishu@3.0.1`（49,111 B）与 `@fish-under-sea/atoll-plugin-clash@3.0.1`（27,446,601 B）。
+- 结构：`*.atoll-plugin`（ZIP）+ `bin/install.mjs`（SHA-256 写死、`flag:'wx'` 复制）+ `package.json`（`type:module`、`bin`、`files`、`engines.node>=24`、`publishConfig.access=public`）。
+- 详见 [`docs/design/npm-package-spec.md`](../design/npm-package-spec.md)。
+
+## 2. 候选包（不含 ffmpeg）
+
+旧形态（0.2.0 / 0.2.1-dev*）把插件解包成目录再放 `package.json`，与样本不符，已废弃。v0.2 起改用同一套 `tools/plugin-package.mjs` 装配：
+
+| 制品 | 大小 | SHA-256 |
+| --- | --- | --- |
+| `leijixu-atoll-plugin-linkdown-0.2.2.tgz` | 36,722,706 B | `c8d35eed32282c5f1cb581d1f0d250f46577ceec167bb3cf42b8a98cda78e852` |
+| `linkdown.atoll-plugin`（包内） | 36,702,791 B | `7a661054b77d9d9d2575e65dc35a6c6e263f36a33e8f5017495479317daa7b9f` |
+
+- npm 包 11 个文件、插件 ZIP 21 个条目、`plugin.json.files` 20 条。
+- 低于 100 MB 上限；重复构建字节一致。
+- 最终发布名带 scope：`@leijixu/atoll-plugin-linkdown@0.2.2`；tarball 文件名按 npm 惯例去掉 scope。
+- `npm install <tarball>` 标准客户端可装；`node node_modules/@leijixu/atoll-plugin-linkdown/bin/install.mjs --out <dir>` 成功复制并打印 SHA。
+- `node tools/verify-release.mjs --npm-dist <dist>` 通过（`ffmpeg: runtime-on-demand`）。
+- Windows `System.IO.Compression` 能直接读出该 ZIP（容器可移植性）。
+
+## 3. 完整离线包（保留 GitHub Release 路径）
+
+`tools/build-release.mjs` 改为复用同一装配模块、只多拷一层 `service/ffmpeg/`，并新增：
+
+- `--release-url` 显式指定目录直链（默认仍是 `releases/download/v<version>/linkdown.atoll-plugin`，发布前可改）；
+- 构建即断言 ffmpeg 目录含 DLL 与 `LICENSE.txt`，不出“半个 runtime”；
+- 产出 `release-build.json`（含 ffmpeg 字节数）。
+
+| 制品 | 大小 | SHA-256 |
+| --- | --- | --- |
+| `linkdown.atoll-plugin`（0.2.2 完整包） | 116,791,679 B | `a9c033c0007cbe8e7a59a73d4a799508aab2920f1b71fcb13f6bda1efd91963a` |
+
+其中 ffmpeg 目录 197,144,395 B；`verify-release.mjs --dist` 通过（`ffmpeg: bundled`）。**没有执行发布。**
+
+## 4. ffmpeg runtime 首次按需下载 + 失败回退
+
+实现（`plugins/linkdown/ffmpeg-runtime.mjs` 的 `createRuntimeAvailability` + `service.mjs`）：
+
+- 只有“需要合并/转码的下载”才触发（`optionNeedsFfmpeg`：多流合并、`a+b` 选择器、`convert`）；
+  解析、Mega 网盘下载、单流清晰度一律不触发。
+- 触发条件同时满足“当前 state 不是 ready”；同一时刻只有一个下载任务（单飞），并发请求复用结果。
+- 90 秒等待上限：超时只放弃等待，后台下载继续，`view().runtime.installing` 仍为 true。
+- 失败回退：下载/SHA/解压/磁盘/锁任何一步失败 → 返回 `state=fallback`，不抛异常、不动已校验的旧 runtime；
+  link-core 收到 `--no-ffmpeg`，对需要合并/转码的清晰度**明确拒绝**并给出可操作文案，
+  而不是悄悄产出“视频一条 + 音频一条”。页面显示“已降级”说明。
+
+单元测试（本地实测）：
+
+- `node --test plugins\linkdown\ffmpeg-runtime.test.mjs plugins\linkdown\service.test.mjs plugins\linkdown\ffmpeg-availability.test.mjs` → **31/31 通过**
+  （新增 `ffmpeg-availability.test.mjs`：跳过/已就绪不重复下载/首次安装/失败回退/安装后仍非 ready/超时不取消/并发单飞/不可用，
+  以及真实安装器 + 真实 ZIP + SHA 的端到端首次安装、第二次不再请求）。
+- `python plugins\linkdown\tools\test_link_core.py` → **12/12 通过**（含新增 `option_needs_ffmpeg` 用例）。
+- 真实 `link_core.py`（上游 venv + 临时 `app` 桩，未改真实安装）：
+  - 解析结果标出 `needsFfmpeg`：1080p 合并=True、720p 单流=False、FLAC=True；
+  - `--no-ffmpeg` + 合并清晰度 → 退出 1，`download.needsFfmpeg=true` 与可操作中文错误；
+  - `--no-ffmpeg` + FLAC 转码 → 同样拒绝；
+  - 单流清晰度在 `--no-ffmpeg` 下通过门禁；带 `--ffmpeg-dir` 时门禁不触发。
+
+**尚未验证**：在真实公共 Release 资产上完成一次 80 MB runtime 的下载→校验→安装（`v0.2.1` 资产未上传，之前实测为 HTTP 404）。
+
+## 5. 隔离 home 的 Atoll 实机验收
+
+环境：`ATOLL_HOME=G:\codex\atoll-linkdown-verify-home`、`ATOLL_APP_HOME=G:\codex\atoll-linkdown-verify-app`、
+`ATOLL_PORT=47231`、`ATOLL_DEBUG=1`；真实 `C:\Users\李嘉轩\.atoll` 全程未参与。
+
+已验证：
+
+- 隔离实例启动，`GET /health` → `ok:true`、`pet` ready。
+- 设置页「小工具 → 第三方插件」可打开、可切换视图、可输入包名并点「检索」。
+- **宿主拒绝从页面直接调用插件管理命令**：`extension_thirdparty` 返回「插件管理仅允许本机设置窗口调用」，
+  说明真实安装动作只能由设置窗口发出（安全边界符合预期）。
+- 第三方页的检索**固定走公共 npm**（registry.npmjs.org ↔ registry.npmmirror.com），
+  设置 `ATOLL_PLUGIN_NPM_REGISTRY` / `ATOLL_PLUGIN_NPM_MIRROR`（HTTP 或 HTTPS 均试过）**不影响**该通道；
+  这两个变量是**官方插件**安装源。第三方通道要验证，必须先把包发到公共 npm 或 npmmirror。
+- 发布前公共源现状：`atoll-plugin-linkdown` 与 `@leijixu/atoll-plugin-linkdown` 在 npmjs 与 npmmirror 均为 **404**；即使有 staging 包，
+  按 `--tag staging` 发布的版本也不会进入第三方页（第三方页只读 `dist-tags.latest`）。
+- 检索可用性有隐患：Atoll 3.0.1 的检索把“发现式”应用到精确词上，输入 `atoll-plugin-linkdown`
+  返回“共 316858 个结果，本页可用 0 个”，没有精确命中。发布后应同时验证 `@leijixu/atoll-plugin-linkdown`、
+  `atoll-plugin-linkdown` 和发现式三条检索路径。
+- 网络实测（本机直连、无系统代理）：npmjs 对 27.4 MB 的 clash tarball `HEAD` 约 5.0 s（200），npmmirror 约 0.36 s（200）。
+
+**未完成**：第三方页「检索到候选包 → 确认 → 安装 → 启动 → 跑一次 Mega 验收」的实机全链路，
+因为它的前提是把包发到公共 npm（红线，交主人决定）。
+
+## 6. 事故与需要主人知道的事
+
+1. 尝试“把 npm 缓存指向本地测试源”时，误删了本机 npm 缓存目录 `C:\Users\李嘉轩\AppData\Local\npm-cache\_cacache\index-v5`
+   与 `content-v2\sha512\K4`，随后 `npm cache verify` 清空了整个 `content-v2`。
+   影响：npm 缓存全空（约 1.9 GB），之后任何 `npm install` 都会重新下载；**没有**改动 npm 的全局配置、包、锁文件或任何已安装项目。
+   已确认 npm 仍可正常工作。
+2. 一次隔离 Atoll 启动带了 `ATOLL_HOME` 但漏了 `ATOLL_APP_HOME`，该实例只写了 `%LOCALAPPDATA%\Atoll\{data,state,webview}`
+   （与真实实例共用的 WebView2 缓存目录），真实 `.atoll` 未变。之后严格的隔离实例单独建立，不再共用。
+3. 隔离实例 317464 曾被 Windows 单实例逻辑吞掉（真实 Atoll 在跑时新实例自退），因此进程清单里它不在。
