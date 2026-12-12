@@ -135,3 +135,24 @@
 - npmmirror 在发布后仍缓存 0.2.2，Atoll 搜索仍显示 0.2.2；0.2.3 通过 npmjs 元数据/spec 安装验证。
 - 测试实例已退出，主 Atoll 已重启；`/health` island/pet ready，Magpie 3.0.1 状态与切换前一致，
   linkdown 0.2.3 按主人批准保留安装。
+
+## 8. 0.2.4 浏览器 Cookie 与平台测试
+
+`0.2.4` 新增 `--cookies-from-browser`，link-core 走上游 `settings.cookie_mode='browser'`；
+页面新增浏览器选择（Edge/Chrome/Firefox/Brave/Opera/Vivaldi/Chromium）。同时修复
+`shared/dock.css` 把 radio 撑成全宽输入框导致的选中框错位。
+
+平台测试（link-core 0.2.4，匿名）：
+
+- 普通 B 站 `BV1GJ411x7h7`：8 个选项，1080/720/480/360。
+- YouTube `dQw4w9WgXcQ`：14 个选项，2160/1440/1080/720/480/360/240/144。
+- 直链 MP4：解析成功，2 个选项。
+- Vimeo `76979871`：yt-dlp 报“web client only works when logged-in”，需要登录 Cookie。
+- B 站番剧 `ep374530`：匿名/Edge 运行中只返回 preview 480P + MP3；yt-dlp 提示需要 premium + cookies。
+
+浏览器 Cookie 限制：
+
+- Edge/Chrome 正在运行时，yt-dlp 报 `Could not copy Chrome cookie database`，需要在解析前完全退出浏览器。
+- Firefox 的 Cookie 库通常可读，但本机 Firefox 没有 B 站登录态时仍只有 480P。
+- 即使读取到 Cookie，B 站会员番剧仍要求账号本身有 VIP。
+- npm 0.2.4 tarball：`36,702,633 B`，SHA-256 `b29d10bd5fa3b58ff294c068a8b449d0b61c1a4165653171f0e2cd89cb3d2115`。
