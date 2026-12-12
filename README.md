@@ -20,11 +20,12 @@
 - `0.1.0`：完整的 GitHub Release 包，包含 ffmpeg；适合维护者验收，不适合直接发 npm。
 - `0.2.0`：无 ffmpeg 的 npm 候选包 `atoll-plugin-linkdown-0.2.0.tgz`，`36,685,796 B`。已在 Atoll 3.0.1 隔离 home 中完成第三方 npm 搜索、安装、启动和 Mega 识别；**尚未发布到公共 npm**。
 - `0.2.1`：ffmpeg runtime 正式 Release，`80,091,820 B`，SHA-256 `b8a8ee96e7a03a505b82fe85e17010d16a111170ebc262fe3fdf2f8bf801a0dd`。同一 Release 已提供 FFmpeg/Builds 源码、127/127 外部依赖源码缓存（2,256,127,376 B，两分卷）和 crosstool-NG 工具链源码，公网重下验哈希通过。
+- `0.2.2`：无 scope npm 包 `atoll-plugin-linkdown@0.2.2` 已发布到 npmjs（`latest`），npmmirror 已同步。发布 tarball `36,722,763 B`，SHA-256 `26aaf9637711c4d921fa74ea24b7e318dd14f8b5eb48524a35026e3e443f68f7`；公共 npm 安装、`bin/install.mjs` 和插件 ZIP 哈希均已验证。Atoll 第三方页的搜索/安装/启动/Mega UI 验收待主人给定的短暂停窗口。
 - npm 候选包不包含 ffmpeg，只用于验证分发和安装链路。需要音视频合并、剪辑或转码的视频下载仍依赖后续的首装 runtime；方案见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
 隔离宿主验收使用 [`docs/testing/atoll-thirdparty-npm.md`](docs/testing/atoll-thirdparty-npm.md)，不要对真实 `.atoll` home 手工改配置。第三方插件没有官方 catalog 的自动更新保证。
 
-验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md) 和 [`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)。
+验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md) 和 [`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)。
 
 ffmpeg runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 查询、`linkdown.runtimeInstall` 后台安装任务和 `link-core --ffmpeg-dir` 已经实现。插件页会显示 runtime 状态、体积、下载进度和错误重试；不会在解析、Mega 或启动时自动下载。公共 runtime 资产和完整对应源码已在 `v0.2.1` 发布并完成公网下载验收。当前实现与测试入口见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 

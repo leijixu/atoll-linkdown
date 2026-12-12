@@ -56,7 +56,7 @@ package/
 
 | 项 | 取值 |
 | --- | --- |
-| 包名 | `@leijixu/atoll-plugin-linkdown`（scope 按官方 `@fish-under-sea/*` 惯例；`bin` 名仍为 `atoll-plugin-linkdown`） |
+| 包名 | `atoll-plugin-linkdown`（最终发布路线 C；无 scope，`bin` 同名；发布账号 `pfmarin`） |
 | 版本 | `0.2.2` |
 | 容器 | `linkdown.atoll-plugin`（ZIP） |
 | bin | `atoll-plugin-linkdown → bin/install.mjs` |
@@ -67,13 +67,12 @@ package/
 
 ```powershell
 node tools\build-npm-candidate.mjs --out G:\codex\atoll-linkdown-npm-candidate-v0.2.2-verify `
-  --linkdown G:\codex\atoll-linkdown-service-0.2.1-dev3 --version 0.2.2 `
-  --package-name @leijixu/atoll-plugin-linkdown
+  --linkdown G:\codex\atoll-linkdown-service-0.2.1-dev3 --version 0.2.2
 node tools\verify-release.mjs --npm-dist G:\codex\atoll-linkdown-npm-candidate-v0.2.2-verify\dist
 ```
 
-包名带 scope 时，tarball 文件名按 npm 惯例去掉 scope：
-`leijixu-atoll-plugin-linkdown-0.2.2.tgz`。
+构建器也支持 `--package-name @scope/atoll-plugin-<名字>`，但本阶段最终采用无 scope 名；
+tarball 文件名为 `atoll-plugin-linkdown-0.2.2.tgz`。
 
 构建器自检：ZIP 读写回环、`plugin.json.files` 与实际文件互证、`package.json` 字段契约、
 `bin/install.mjs` 的 SHA 与 ZIP 一致、tarball < 100 MB、重复构建字节一致（确定性）。

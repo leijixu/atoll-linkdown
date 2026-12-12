@@ -14,13 +14,14 @@
 
 | 制品 | 大小 | SHA-256 |
 | --- | --- | --- |
-| `leijixu-atoll-plugin-linkdown-0.2.2.tgz` | 36,722,706 B | `c8d35eed32282c5f1cb581d1f0d250f46577ceec167bb3cf42b8a98cda78e852` |
+| `atoll-plugin-linkdown-0.2.2.tgz`（构建产物） | 36,722,701 B | `ace43ee139784a1376cbaf4993b06da16e08e2d71474420b4e2fdc8b5bdee08a` |
+| `atoll-plugin-linkdown-0.2.2.tgz`（npm 发布后下载） | 36,722,763 B | `26aaf9637711c4d921fa74ea24b7e318dd14f8b5eb48524a35026e3e443f68f7` |
 | `linkdown.atoll-plugin`（包内） | 36,702,791 B | `7a661054b77d9d9d2575e65dc35a6c6e263f36a33e8f5017495479317daa7b9f` |
 
 - npm 包 11 个文件、插件 ZIP 21 个条目、`plugin.json.files` 20 条。
 - 低于 100 MB 上限；重复构建字节一致。
-- 最终发布名带 scope：`@leijixu/atoll-plugin-linkdown@0.2.2`；tarball 文件名按 npm 惯例去掉 scope。
-- `npm install <tarball>` 标准客户端可装；`node node_modules/@leijixu/atoll-plugin-linkdown/bin/install.mjs --out <dir>` 成功复制并打印 SHA。
+- 最终发布路线 C：`atoll-plugin-linkdown@0.2.2`（无 scope，账号 `pfmarin`）；npm 发布时会重新打包，所以发布 tarball 与构建器产物字节不同，包内插件 ZIP 哈希一致。
+- `npm install <tarball>` 与 `npm install atoll-plugin-linkdown@0.2.2` 标准客户端均可装；`node node_modules/atoll-plugin-linkdown/bin/install.mjs --out <dir>` 成功复制并打印 SHA。
 - `node tools/verify-release.mjs --npm-dist <dist>` 通过（`ffmpeg: runtime-on-demand`）。
 - Windows `System.IO.Compression` 能直接读出该 ZIP（容器可移植性）。
 
@@ -78,15 +79,17 @@
 - 第三方页的检索**固定走公共 npm**（registry.npmjs.org ↔ registry.npmmirror.com），
   设置 `ATOLL_PLUGIN_NPM_REGISTRY` / `ATOLL_PLUGIN_NPM_MIRROR`（HTTP 或 HTTPS 均试过）**不影响**该通道；
   这两个变量是**官方插件**安装源。第三方通道要验证，必须先把包发到公共 npm 或 npmmirror。
-- 发布前公共源现状：`atoll-plugin-linkdown` 与 `@leijixu/atoll-plugin-linkdown` 在 npmjs 与 npmmirror 均为 **404**；即使有 staging 包，
-  按 `--tag staging` 发布的版本也不会进入第三方页（第三方页只读 `dist-tags.latest`）。
+- 发布后公共源现状（2026-12-12 20:10）：`atoll-plugin-linkdown@0.2.2` 已是 npmjs `latest`，npmmirror 已同步；
+  旧 `0.0.0-stage` 仍在版本列表里，但 `dist-tags.latest` 指向 `0.2.2`，第三方页只读 `latest`。
+- npmjs 搜索索引暂未收录（exact query 0 hit，返回 `@atollhq/*`）；npmmirror 搜索已命中 `0.2.2`。Atoll 第三方页依赖 npm 搜索，需等索引更新后再做精确/发现式检索。
 - 检索可用性有隐患：Atoll 3.0.1 的检索把“发现式”应用到精确词上，输入 `atoll-plugin-linkdown`
   返回“共 316858 个结果，本页可用 0 个”，没有精确命中。发布后应同时验证 `@leijixu/atoll-plugin-linkdown`、
   `atoll-plugin-linkdown` 和发现式三条检索路径。
 - 网络实测（本机直连、无系统代理）：npmjs 对 27.4 MB 的 clash tarball `HEAD` 约 5.0 s（200），npmmirror 约 0.36 s（200）。
 
-**未完成**：第三方页「检索到候选包 → 确认 → 安装 → 启动 → 跑一次 Mega 验收」的实机全链路，
-因为它的前提是把包发到公共 npm（红线，交主人决定）。
+**未完成**：第三方页「检索到候选包 → 确认 → 安装 → 启动 → 跑一次 Mega 验收」的实机全链路。
+包已上线公共 npm；阻塞点变成 Atoll 全局单实例锁——隔离实例必须退出真实 Atoll，而真实 Atoll 承载 Magpie AI 服务，
+主人已明确不能直接退出。等主人给出短暂停窗口后再补这一步，并记录 npmmirror/npmjs 首装耗时。
 
 ## 6. 事故与需要主人知道的事
 
