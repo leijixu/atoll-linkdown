@@ -15,6 +15,7 @@ import {fileURLToPath} from 'node:url';
 import {crc32} from './crc32.mjs';
 import {
   PLUGIN_ID as pluginId,
+  PLUGIN_SOURCE,
   STORAGE_DIRECTORY as storageDirectory,
   assertOutput,
   assertVersion,
@@ -225,48 +226,37 @@ function assertPluginArchive(pluginBytes, version) {
   return {manifest, files};
 }
 
-function assertNpmPackage(tarballBytes, {version, pluginSha, pluginBytes, packageName, binName}) {
+// Atoll 3.0.1 第三方页的 obtain() 会解 npm tarball 的 package/，直接要求 
+// package/plugin.json + package/README.md，且 tarball 里除 plugin.json 外的每个文件
+// 都必须列入 plugin.json.files。这里按同一契约自检，避免发布后才发现结构不符。
+function assertNpmTree(tarballBytes, {version, packageName}) {
   const files = readTarGz(tarballBytes);
+  if (!files.has('package.json')) fail('npm 包缺少 package.json');
+  if (!files.has('plugin.json')) fail('npm 包缺少 plugin.json（第三方页要求裸插件树）');
+  if (!files.has('README.md')) fail('npm 包缺少 README.md（第三方页要求）');
+  if (files.has(archiveName)) fail(`第三方 npm 包不应包含嵌套 ${archiveName}`);
+  if ([...files.keys()].some(name => name.startsWith('bin/'))) fail('第三方 npm 包不应包含 bin/install.mjs');
   const npm = JSON.parse(files.get('package.json').toString('utf8'));
   if (npm.name !== packageName) fail('package.json 包名与请求不一致');
   if (npm.version !== version) fail('package.json 版本与请求不一致');
-  if (npm.type !== 'module') fail('package.json 必须声明 type=module（bin/install.mjs 为 ESM）');
-  if (npm.bin?.[binName] !== 'bin/install.mjs') fail(`package.json 必须以 ${binName} 暴露 bin/install.mjs`);
+  if (npm.type !== 'module') fail('package.json 必须声明 type=module');
   if (npm.publishConfig?.access !== 'public') fail('package.json 缺少 publishConfig.access=public');
   if (npm.engines?.node !== '>=24.0.0') fail('package.json engines.node 应为 >=24.0.0');
-  if (!files.has(archiveName)) fail(`npm 包根目录缺少 ${archiveName}`);
-  if (hash(files.get(archiveName)) !== pluginSha) fail('npm 包内插件摘要与插件 ZIP 不一致');
-  if (files.get(archiveName).length !== pluginBytes.length) fail('npm 包内插件 ZIP 长度不一致');
-  // npm 总会带上这些文件，不能出现在 files 白名单里（npm 会报错），所以校验时特判放行。
-  const always = new Set(['package.json', 'README.md', 'LICENSE', '.npmignore']);
-  const declared = new Set(npm.files || []);
-  for (const name of files.keys()) {
-    if (always.has(name)) continue;
-    const top = name.split('/')[0];
-    const parts = name.split('/');
-    // npm 的 files 条目可以是文件、目录名（样例写 "licenses"）或 "dir/" 前缀。
-    const covered = declared.has(name)
-      || (parts.length > 1 && (declared.has(top) || declared.has(`${top}/`)));
-    if (!covered) fail(`package.json files 未声明：${name}`);
+  const manifest = JSON.parse(files.get('plugin.json').toString('utf8'));
+  if (manifest.schema !== 1 || manifest.hostApi !== 1) fail('plugin.json 清单格式无效');
+  if (manifest.id !== pluginId || manifest.version !== version) fail('plugin.json 身份或版本无效');
+  if (manifest.storage?.directory !== storageDirectory) fail('plugin.json 数据目录无效');
+  const declared = manifest.files || {};
+  if (files.size !== Object.keys(declared).length + 1) fail('npm 包文件数与 plugin.json.files 不一致');
+  for (const [name, digest] of Object.entries(declared)) {
+    if (!files.has(name)) fail(`plugin.json.files 声明的文件缺失：${name}`);
+    if (hash(files.get(name)) !== digest) fail(`plugin.json.files 哈希不匹配：${name}`);
   }
-  for (const entry of declared) {
-    if (always.has(entry)) continue; // 样例同样把 README/LICENSE 列进 files，允许但不必校验
-    if (entry.endsWith('/')) {
-      if (![...files.keys()].some(name => name.startsWith(entry))) fail(`files 声明的目录不存在：${entry}`);
-    } else if (!files.has(entry) && ![...files.keys()].some(name => name.startsWith(`${entry}/`))) {
-      fail(`files 声明的文件或目录不存在：${entry}`);
-    }
-  }
-  const ignore = files.get('.npmignore');
-  if (!ignore) fail('npm 包缺少 .npmignore');
-  // 样例用 sha256 恒定值校验再复制；这里同样把 SHA 写死进 bin/install.mjs。
-  const installer = files.get('bin/install.mjs').toString('utf8');
-  if (!installer.includes(pluginSha)) fail('bin/install.mjs 未写死插件 ZIP 的 SHA-256');
-  if (!/flag:\s*'wx'/.test(installer)) fail('bin/install.mjs 必须用 wx 打开目标文件，避免覆盖已有版本');
+  if ([...files.keys()].some(name => name.startsWith('service/ffmpeg/'))) fail('npm 候选包不应包含 ffmpeg');
   if ([...files.keys()].some(name => name === 'package-lock.json' || name.startsWith('node_modules/'))) {
     fail('npm 包不应包含 node_modules 或 lockfile');
   }
-  return {files: files.size, names: [...files.keys()].sort(), npm};
+  return {files: files.size, names: [...files.keys()].sort(), npm, manifest};
 }
 
 function installerSource({sha256, pluginVersion}) {
@@ -340,40 +330,24 @@ export function buildNpmCandidate(options) {
   const version = options.version || '0.2.0';
   assertVersion(version);
   assertOutput(options);
-  const {name: packageName, binName, fileStem} = packageShape(options.packageName || DEFAULT_PACKAGE_NAME);
+  const {name: packageName, fileStem} = packageShape(options.packageName || DEFAULT_PACKAGE_NAME);
   const service = path.resolve(options.linkdown);
   const out = path.resolve(options.out);
   const stageRoot = path.join(out, 'package');
   const dist = path.join(out, 'dist');
-  const work = path.join(out, 'work');
   fs.mkdirSync(stageRoot, {recursive: true});
   fs.mkdirSync(dist, {recursive: true});
-  fs.mkdirSync(work, {recursive: true});
 
-  // 1) 装配插件树 → 2) 打成 linkdown.atoll-plugin（ZIP，根目录即 plugin.json）
-  const pluginRoot = path.join(work, 'plugin');
-  fs.mkdirSync(pluginRoot, {recursive: true});
-  const manifest = stagePlugin({stageRoot: pluginRoot, version, service});
-  const pluginBytes = makeZip(walkFiles(pluginRoot));
-  const pluginSha = hash(pluginBytes);
-  const checkedPlugin = assertPluginArchive(pluginBytes, version);
-
-  // 3) 组装 npm 包根目录
-  fs.writeFileSync(path.join(stageRoot, archiveName), pluginBytes);
-  copyFile(path.join(root, 'LICENSE'), path.join(stageRoot, 'LICENSE'));
-  copyFile(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(stageRoot, 'THIRD_PARTY_NOTICES.md'));
-  copyDir(path.join(root, 'licenses'), path.join(stageRoot, 'licenses'));
-  fs.mkdirSync(path.join(stageRoot, 'bin'), {recursive: true});
-  fs.writeFileSync(path.join(stageRoot, 'bin', 'install.mjs'), installerSource({sha256: pluginSha, pluginVersion: version}), {mode: 0o755});
-  fs.writeFileSync(path.join(stageRoot, 'README.md'), readmeSource(version, packageName));
-  fs.writeFileSync(path.join(stageRoot, '.npmignore'), npmignoreSource());
+  // Atoll 第三方页要求 npm tarball 的 package/ 根就是插件树：
+  // plugin.json + README.md + 所有资源，且除 plugin.json 外每个文件都列入 manifest.files。
+  const manifest = stagePlugin({stageRoot, version, service});
+  copyFile(path.join(PLUGIN_SOURCE, 'README.md'), path.join(stageRoot, 'README.md'));
   const npmJson = {
     name: packageName,
     version,
     description: 'Atoll 第三方链接下载插件（按需单包；ffmpeg 首次需要时按 SHA-256 下载）',
     type: 'module',
-    bin: {[binName]: 'bin/install.mjs'},
-    files: [archiveName, 'bin/install.mjs', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses'],
+    files: ['plugin.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'bridge.js', 'licenses', 'plugins', 'service', 'shared'],
     os: ['win32'],
     cpu: ['x64'],
     engines: {node: '>=24.0.0'},
@@ -385,15 +359,13 @@ export function buildNpmCandidate(options) {
     publishConfig: {access: 'public'},
   };
   fs.writeFileSync(path.join(stageRoot, 'package.json'), JSON.stringify(npmJson, null, 2) + '\n');
+  manifest.files = inventory(stageRoot);
+  fs.writeFileSync(path.join(stageRoot, 'plugin.json'), JSON.stringify(manifest, null, 2) + '\n');
 
-  // 4) 打包并自校验
-  const rows = [...walkFiles(stageRoot)].filter(([name]) => {
-    const top = name.split('/')[0];
-    return [archiveName, 'package.json', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', '.npmignore', 'bin/install.mjs'].includes(name)
-      || top === 'licenses' || top === 'bin';
-  });
+  // 打包并自校验
+  const rows = [...walkFiles(stageRoot)];
   const tarball = makeTarGz(rows);
-  const checked = assertNpmPackage(tarball, {version, pluginSha, pluginBytes: pluginBytes, packageName, binName});
+  const checked = assertNpmTree(tarball, {version, packageName});
   if (tarball.length >= NPM_BYTE_LIMIT) fail(`npm 包 ${tarball.length} B 超过 ${NPM_BYTE_LIMIT} B 上限`);
 
   const file = `${fileStem}-${version}.tgz`;
@@ -406,10 +378,9 @@ export function buildNpmCandidate(options) {
     file,
     bytes: tarball.length,
     sha256: hash(tarball),
-    pluginArchive: {file: archiveName, bytes: pluginBytes.length, sha256: pluginSha, files: checkedPlugin.files.size},
     npmFiles: checked.files,
     includesFfmpeg: false,
-    structure: 'atoll-plugin-single-file-v1',
+    structure: 'atoll-plugin-tree-v1',
     manifestFiles: Object.keys(manifest.files).length,
   };
   fs.writeFileSync(path.join(out, 'candidate.json'), JSON.stringify(result, null, 2) + '\n');

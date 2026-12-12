@@ -100,3 +100,27 @@
 2. 一次隔离 Atoll 启动带了 `ATOLL_HOME` 但漏了 `ATOLL_APP_HOME`，该实例只写了 `%LOCALAPPDATA%\Atoll\{data,state,webview}`
    （与真实实例共用的 WebView2 缓存目录），真实 `.atoll` 未变。之后严格的隔离实例单独建立，不再共用。
 3. 隔离实例 317464 曾被 Windows 单实例逻辑吞掉（真实 Atoll 在跑时新实例自退），因此进程清单里它不在。
+
+## 7. 2026-12-12 0.2.2 第三方页 E2E
+
+测试实例使用 `G:\Atoll\Atoll.exe`，未覆盖 `ATOLL_HOME`/`ATOLL_APP_HOME`，读默认
+`C:\Users\李嘉轩\.atoll`；`installed-plugins.json` 已提前备份到同目录
+`installed-plugins.json.bak-20261212-204348`。
+
+已通过：
+
+- 精确检索 `atoll-plugin-linkdown`：约 10 s，返回 1 个可用结果，
+  `atoll-plugin-linkdown@0.2.2`，发布者 `pfmarin`，更新 2026-12-12。
+- 发现式检索 `atoll-plugin`：约 27 s，返回 2 个可用结果，包含 `0.2.2`。
+- 安装确认框正常显示“安装第三方插件 atoll-plugin-linkdown@0.2.2？”。
+
+安装失败：
+
+- 确认后约 17 s 报 `这个 npm 包不是 Atoll 插件：缺少 plugin.json`。
+- 根因在 Atoll 3.0.1 `plugin_thirdparty.rs::obtain`：第三方页把 npm tarball 解到
+  `package/` 后，直接要求 `package/plugin.json` + `package/README.md`，并要求除
+  `plugin.json` 外每个文件都列入 `plugin.json.files`；它不会解包嵌套的
+  `.atoll-plugin` 单文件。官方 `@fish-under-sea/*` 样例是官方商店路径，不适用于第三方页。
+
+修复：`0.2.3` 改为裸插件树（`package/plugin.json` + `README.md` + 资源，含
+`package.json` 并列入 `plugin.json.files`，无嵌套 ZIP、无 `bin/install.mjs`）。

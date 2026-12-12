@@ -119,7 +119,7 @@ export function verifyArchive(bytes, {requireFfmpeg = true} = {}) {
   };
 }
 
-/** 校验 npm 候选包：tarball 结构 → 内嵌 .atoll-plugin → 插件树 → bin/install.mjs 的 SHA。 */
+/** 校验 npm 候选包：tarball 的 package/ 根就是裸插件树（Atoll 第三方页契约）。 */
 export async function verifyNpmCandidate({dist}) {
   const {readTarGz} = await import('./build-npm-candidate.mjs');
   const sums = fs.readFileSync(path.join(dist, 'SHA256SUMS.txt'), 'utf8').trim();
@@ -131,16 +131,26 @@ export async function verifyNpmCandidate({dist}) {
   const files = readTarGz(tarball);
   const npm = JSON.parse(files.get('package.json').toString('utf8'));
   check(/^(?:@[a-z0-9][a-z0-9._-]*\/)?atoll-plugin-[a-z0-9][a-z0-9._-]*$/.test(npm.name), 'npm 包名不是 atoll-plugin-<名字> 或 @scope/atoll-plugin-<名字>');
-  const binName = npm.name.split('/').pop();
-  check(npm.bin?.[binName] === 'bin/install.mjs', `npm 包缺少 ${binName} → bin/install.mjs`);
-  const plugin = files.get('linkdown.atoll-plugin');
-  check(plugin, 'npm 包缺少 linkdown.atoll-plugin');
-  const result = verifyArchive(plugin, {requireFfmpeg: false});
+  check(files.has('plugin.json'), 'npm 包不是裸插件树：缺少 plugin.json');
+  check(files.has('README.md'), 'npm 包缺少第三方页要求的 README.md');
+  check(!files.has('linkdown.atoll-plugin'), '第三方 npm 包不应包含嵌套 .atoll-plugin');
+  check(![...files.keys()].some(name => name.startsWith('bin/')), '第三方 npm 包不应包含 bin/install.mjs');
+  const manifest = JSON.parse(files.get('plugin.json').toString('utf8'));
+  check(manifest.id === 'leijixu.linkdown' && manifest.version === npm.version, 'plugin.json 身份或版本与 package.json 不一致');
+  check(files.size === Object.keys(manifest.files || {}).length + 1, 'npm 包文件数与 plugin.json.files 不一致');
+  for (const [name, digest] of Object.entries(manifest.files || {})) {
+    check(files.has(name), `plugin.json.files 声明的文件缺失：${name}`);
+    check(hash(files.get(name)) === digest, `plugin.json.files 哈希不匹配：${name}`);
+  }
+  check(![...files.keys()].some(name => name.startsWith('service/ffmpeg/')), 'npm 候选包不应包含 service/ffmpeg/');
   const fileStem = npm.name.replace(/^@/, '').replace(/\//g, '-');
-  check(match[2] === `${fileStem}-${result.version}.tgz`, 'npm 包文件名/版本与插件版本不一致');
-  const installer = files.get('bin/install.mjs').toString('utf8');
-  check(installer.includes(result.sha256), 'bin/install.mjs 的 SHA-256 与插件归档不一致');
-  return {scope: 'local-artifacts-only', npm: {name: npm.name, version: npm.version, bytes: tarball.length, sha256: hash(tarball)}, plugins: [result]};
+  check(match[2] === `${fileStem}-${manifest.version}.tgz`, 'npm 包文件名/版本与插件版本不一致');
+  return {
+    scope: 'local-artifacts-only',
+    structure: 'atoll-plugin-tree-v1',
+    npm: {name: npm.name, version: npm.version, bytes: tarball.length, sha256: hash(tarball)},
+    plugins: [{id: manifest.id, version: manifest.version, files: files.size, bytes: tarball.length, sha256: hash(tarball), ffmpeg: 'runtime-on-demand'}],
+  };
 }
 
 export function verifyRelease({dist}) {
