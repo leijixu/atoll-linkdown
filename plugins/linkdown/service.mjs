@@ -9,6 +9,7 @@ const VIDEO_URL = /^https?:\/\//i;
 const MAX_TEXT = 4096;
 const MAX_URL = 2048;
 const RUNTIME_WAIT_MS = 90 * 1000;
+const BROWSER_COOKIE_SOURCES = new Set(['firefox', 'edge', 'chrome', 'brave', 'opera', 'vivaldi', 'chromium']);
 
 export function validateUrl(value) {
   if (typeof value !== 'string') throw Error('链接必须是文本');
@@ -75,7 +76,7 @@ export function publicRuntimeStatus(status, manifest, installation = null) {
   };
 }
 
-export function buildVideoArgs({url, download = false, optionIndex = null, dataRoot, outDir, ffmpegDir = '', ffmpegRequired = false}) {
+export function buildVideoArgs({url, download = false, optionIndex = null, dataRoot, outDir, ffmpegDir = '', ffmpegRequired = false, cookiesFromBrowser = ''}) {
   const args = [
     '--url',
     url,
@@ -87,6 +88,7 @@ export function buildVideoArgs({url, download = false, optionIndex = null, dataR
     '600',
   ];
   if (ffmpegDir) args.push('--ffmpeg-dir', ffmpegDir);
+  if (cookiesFromBrowser) args.push('--cookies-from-browser', cookiesFromBrowser);
   // 运行时就绪时 link-core 自行合并；明确标记需要合并却拿不到 ffmpeg 时让 link-core 明确拒绝，
   // 不能让它悄悄下载成「视频一条 + 音频一条」两个文件。
   if (ffmpegRequired && !ffmpegDir) args.push('--no-ffmpeg');
@@ -285,7 +287,10 @@ export function createLinkdownService({
   let dialogPending = false;
   let dialogError = '';
   let settingsError = '';
-  let settings = {downloadDir: initialDownloadDir ? path.resolve(initialDownloadDir) : defaultDownloadDir()};
+  let settings = {
+    downloadDir: initialDownloadDir ? path.resolve(initialDownloadDir) : defaultDownloadDir(),
+    cookieBrowser: '',
+  };
   let runtimeInstallState = {state: 'idle', phase: '', received: 0, total: 0, percent: 0, startedAt: '', finishedAt: '', error: ''};
   let runtimeInstallTask = null;
   let runtimeLastEvent = null;
@@ -304,6 +309,9 @@ export function createLinkdownService({
         if (typeof row.downloadDir === 'string' && row.downloadDir.trim()) {
           settings.downloadDir = path.resolve(row.downloadDir);
         }
+        if (typeof row.cookieBrowser === 'string' && BROWSER_COOKIE_SOURCES.has(row.cookieBrowser)) {
+          settings.cookieBrowser = row.cookieBrowser;
+        }
       }
     } catch {
       settingsError = '设置读取失败，已使用默认下载目录';
@@ -316,9 +324,16 @@ export function createLinkdownService({
     if (typeof settings.downloadDir !== 'string' || !settings.downloadDir.trim()) throw Error('下载目录无效');
     settings.downloadDir = path.resolve(settings.downloadDir);
     fs.mkdirSync(settings.downloadDir, {recursive: true});
-    const text = JSON.stringify({downloadDir: settings.downloadDir});
+    const text = JSON.stringify({downloadDir: settings.downloadDir, cookieBrowser: settings.cookieBrowser});
     if (context.storage?.write) await context.storage.write('config', 'settings.json', text);
     else fs.writeFileSync(path.join(dataRoot, 'settings.json'), text);
+  }
+
+  async function setCookieBrowser(browser) {
+    const value = String(browser ?? '').trim().toLowerCase();
+    if (value && !BROWSER_COOKIE_SOURCES.has(value)) throw Error('不支持的浏览器 Cookie 来源');
+    await saveSettings({cookieBrowser: value});
+    return view();
   }
 
   async function start() {
@@ -330,7 +345,7 @@ export function createLinkdownService({
     return {
       state: panInfo ? 'ready' : 'starting',
       pan: {...panInfo, pid: pan.pid, events: pan.events.slice(-5)},
-      settings: {downloadDir: settings.downloadDir, error: settingsError},
+      settings: {downloadDir: settings.downloadDir, cookieBrowser: settings.cookieBrowser, error: settingsError},
       task: publicTask(latestTask),
       dialog: {pending: dialogPending, error: dialogError},
       runtime: {
@@ -512,6 +527,7 @@ export function createLinkdownService({
       dataRoot,
       outDir: dir,
       ffmpegDir,
+      cookiesFromBrowser: settings.cookieBrowser,
       // 明确需要 ffmpeg 却拿不到目录时（含安装器没有下载能力），让 link-core 拒绝合并，
       // 而不是悄悄下成「视频一条 + 音频一条」两个文件。
       ffmpegRequired: required && !ffmpegDir,
@@ -604,6 +620,7 @@ export function createLinkdownService({
     addShareTasks,
     listTasks,
     chooseFolder,
+    setCookieBrowser,
     startVideo,
     cancel,
     needsFfmpeg: option => optionNeedsFfmpeg(option),

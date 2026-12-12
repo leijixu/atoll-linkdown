@@ -34,6 +34,24 @@
     </section>
 
     <section class="card">
+      <h2>B 站登录（浏览器 Cookie）</h2>
+      <p class="muted">从本机浏览器读取 B 站 Cookie，仅用于解析/下载需要登录的视频，不会上传。浏览器需已登录 B 站；会员番剧还需要账号有 VIP。新版 Chrome/Edge 读不出来时，请先关闭浏览器再试。</p>
+      <label class="label" for="cookie-browser">浏览器</label>
+      <select id="cookie-browser">
+        <option value="">不使用</option>
+        <option value="edge">Edge</option>
+        <option value="chrome">Chrome</option>
+        <option value="firefox">Firefox</option>
+        <option value="brave">Brave</option>
+        <option value="opera">Opera</option>
+        <option value="vivaldi">Vivaldi</option>
+        <option value="chromium">Chromium</option>
+      </select>
+      <button id="cookie-save">保存</button>
+      <p id="cookie-status" class="muted"></p>
+    </section>
+
+    <section class="card">
       <label class="label" for="input">链接或分享文案</label>
       <textarea id="input" rows="4" placeholder="例如：https://www.bilibili.com/video/BV... 或网盘分享链接"></textarea>
       <div class="row">

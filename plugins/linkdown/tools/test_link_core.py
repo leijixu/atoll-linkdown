@@ -77,5 +77,15 @@ class OptionNeedsFfmpegTests(unittest.TestCase):
         self.assertFalse(LINK_CORE.option_needs_ffmpeg(self.Option(kind="gallery", fmt="gallery")))
 
 
+class CookieBrowserTests(unittest.TestCase):
+    def test_supported_browser_is_normalized(self):
+        self.assertEqual(LINK_CORE.normalize_cookie_browser(" Edge "), "edge")
+        self.assertEqual(LINK_CORE.normalize_cookie_browser(""), "")
+
+    def test_unknown_browser_is_rejected(self):
+        with self.assertRaises(ValueError):
+            LINK_CORE.normalize_cookie_browser("netscape")
+
+
 if __name__ == "__main__":
     unittest.main()

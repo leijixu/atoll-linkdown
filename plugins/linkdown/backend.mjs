@@ -42,6 +42,7 @@ createPlugin({
     'linkdown.addShareTasks': params => service.addShareTasks(params.sessionId, params.entries, String(params.saveDir ?? '')),
     'linkdown.tasks': () => service.listTasks(),
     'linkdown.chooseFolder': () => service.chooseFolder(),
+    'linkdown.setCookieBrowser': params => service.setCookieBrowser(String(params.browser ?? '')),
     'linkdown.startVideo': params =>
       service.startVideo({
         url: String(params.url ?? ''),

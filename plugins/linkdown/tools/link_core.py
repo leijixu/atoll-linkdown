@@ -14,10 +14,24 @@ def parse_args():
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--option-index", type=int, default=-1)
     parser.add_argument("--ffmpeg-dir", default="")
+    parser.add_argument("--cookies-from-browser", default="",
+                        help="从本机浏览器读取 cookies：edge/chrome/firefox/brave/opera/vivaldi/chromium")
     parser.add_argument("--no-ffmpeg", action="store_true",
                         help="调用方已确认缺少 ffmpeg：需要合并/转码的清晰度直接拒绝，不要产出分离文件")
     parser.add_argument("--max-seconds", type=int, default=180)
     return parser.parse_args()
+
+
+BROWSER_COOKIE_SOURCES = {"firefox", "edge", "chrome", "brave", "opera", "vivaldi", "chromium"}
+
+
+def normalize_cookie_browser(value):
+    name = str(value or "").strip().lower()
+    if not name:
+        return ""
+    if name not in BROWSER_COOKIE_SOURCES:
+        raise ValueError("不支持的浏览器 Cookie 来源")
+    return name
 
 
 def option_needs_ffmpeg(option):
@@ -84,7 +98,16 @@ def main():
     settings.fragment_threads = 1
     settings.connections = 1
     settings.proxy = ""
-    settings.cookie_mode = "none"
+    try:
+        cookie_browser = normalize_cookie_browser(args.cookies_from_browser)
+    except ValueError as error:
+        print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
+        sys.exit(2)
+    if cookie_browser:
+        settings.cookie_mode = "browser"
+        settings.cookie_browser = cookie_browser
+    else:
+        settings.cookie_mode = "none"
     settings.save_cover = False
     settings.embed_cover = False
     settings.save_danmaku = False

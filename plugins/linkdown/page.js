@@ -33,6 +33,15 @@ const runtimeLabels = {
   unavailable: '不可用',
   ready: '已就绪',
 };
+const browserLabels = {
+  edge: 'Edge',
+  chrome: 'Chrome',
+  firefox: 'Firefox',
+  brave: 'Brave',
+  opera: 'Opera',
+  vivaldi: 'Vivaldi',
+  chromium: 'Chromium',
+};
 const phaseLabels = {
   download: '下载',
   verify: '校验',
@@ -84,6 +93,11 @@ async function call(method, params = {}) {
 function render() {
   $('state').textContent = state.task?.state === 'running' ? '运行中' : '就绪';
   $('download-dir').textContent = state.settings?.downloadDir || '';
+  const cookieBrowser = state.settings?.cookieBrowser || '';
+  $('cookie-browser').value = cookieBrowser;
+  $('cookie-status').textContent = cookieBrowser
+    ? `已启用：从 ${browserLabels[cookieBrowser] || cookieBrowser} 读取 Cookie`
+    : '未启用，仅匿名解析';
   $('detect-card').classList.toggle('hidden', !state.detect);
   $('share-card').classList.toggle('hidden', !state.share);
   $('video-card').classList.toggle('hidden', !state.video?.result);
@@ -287,6 +301,16 @@ async function cancelTask() {
 $('detect').onclick = detect;
 $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
+$('cookie-save').onclick = async () => {
+  error('');
+  try {
+    const view = await call('linkdown.setCookieBrowser', {browser: $('cookie-browser').value});
+    state.settings = view.settings;
+    render();
+  } catch (reason) {
+    error(reason.message);
+  }
+};
 $('runtime-install').onclick = installRuntime;
 $('share-download').onclick = downloadShare;
 $('video-download').onclick = () => {

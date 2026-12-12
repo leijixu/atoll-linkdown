@@ -197,6 +197,13 @@ test('buildVideoArgs adds --no-ffmpeg only when merging is known to need ffmpeg'
   assert.equal(withDir[withDir.indexOf('--ffmpeg-dir') + 1], 'G:\\rt');
 });
 
+test('buildVideoArgs passes the selected browser cookie source', () => {
+  const base = {url: 'https://example.com/a.mp4', dataRoot: 'G:\\d', outDir: 'G:\\o'};
+  assert.equal(buildVideoArgs(base).includes('--cookies-from-browser'), false);
+  const args = buildVideoArgs({...base, cookiesFromBrowser: 'edge'});
+  assert.equal(args[args.indexOf('--cookies-from-browser') + 1], 'edge');
+});
+
 function fakeChild() {
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
