@@ -25,7 +25,7 @@
 
 验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md) 和 [`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)。
 
-ffmpeg runtime 资产构建器和 SHA-256 校验安装器已经实现，但还没有接页面、backend 触发或 `link-core --ffmpeg-dir`。当前实现与测试入口见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
+ffmpeg runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 查询和 `link-core --ffmpeg-dir` 已经实现；还没有接页面、下载触发或安装按钮。当前实现与测试入口见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
 ## 构建
 

@@ -13,8 +13,23 @@ def parse_args():
     parser.add_argument("--out", default="")
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--option-index", type=int, default=-1)
+    parser.add_argument("--ffmpeg-dir", default="")
     parser.add_argument("--max-seconds", type=int, default=180)
     return parser.parse_args()
+
+
+def resolve_ffmpeg_dir(value):
+    if not value:
+        return None
+    if not os.path.isabs(value):
+        raise ValueError("--ffmpeg-dir 必须是绝对路径")
+    selected = os.path.abspath(value)
+    if os.path.islink(selected) or not os.path.isdir(selected):
+        raise ValueError("--ffmpeg-dir 必须是普通目录")
+    for name in ("ffmpeg.exe", "ffprobe.exe"):
+        if not os.path.isfile(os.path.join(selected, name)):
+            raise ValueError(f"--ffmpeg-dir 缺少 {name}")
+    return selected
 
 
 def main():
@@ -36,6 +51,17 @@ def main():
         upstream = os.environ.get("LINKDOWN_UPSTREAM")
         if upstream:
             sys.path.insert(0, upstream)
+
+    try:
+        ffmpeg_dir = resolve_ffmpeg_dir(args.ffmpeg_dir)
+    except ValueError as error:
+        print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
+        sys.exit(2)
+
+    from app import config as app_config
+
+    if ffmpeg_dir:
+        app_config.ffmpeg_dir = lambda: ffmpeg_dir
 
     from app import core
     from app.config import Settings

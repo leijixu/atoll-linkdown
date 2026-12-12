@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createPlugin} from './sdk.mjs';
@@ -6,6 +7,14 @@ import {createLinkdownService} from './service.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serviceDir = path.resolve(here, '..', '..', 'service');
 let service = null;
+
+function loadRuntimeManifest() {
+  try {
+    return JSON.parse(fs.readFileSync(new URL('./ffmpeg-runtime.json', import.meta.url), 'utf8'));
+  } catch (error) {
+    return {schema: 0, error: error.message || 'ffmpeg runtime 清单读取失败'};
+  }
+}
 
 createPlugin({
   id: 'leijixu.linkdown',
@@ -16,6 +25,7 @@ createPlugin({
         linkCore: path.join(serviceDir, 'link-core.exe'),
         panEngine: path.join(serviceDir, 'pan-engine.exe'),
       },
+      runtimeManifest: loadRuntimeManifest(),
     });
     await service.start();
   },
@@ -25,6 +35,7 @@ createPlugin({
   },
   commands: {
     'linkdown.view': () => service.view(),
+    'linkdown.runtimeStatus': () => service.runtimeStatus(),
     'linkdown.detect': params => service.detect(String(params.text ?? '')),
     'linkdown.openShare': params => service.openShare(params.link, String(params.pwd ?? '')),
     'linkdown.addShareTasks': params => service.addShareTasks(params.sessionId, params.entries, String(params.saveDir ?? '')),

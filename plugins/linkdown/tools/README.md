@@ -27,6 +27,14 @@ pwsh -File plugins\linkdown\tools\build-link-core.ps1 `
 脚本会在 `.tools/pyinstaller/venv` 建隔离环境，安装固定版本依赖，再打
 PyInstaller onefile。输出：`service/link-core.exe`。
 
+link-core 也接受插件在 ffmpeg runtime 已校验后传入的
+`--ffmpeg-dir <绝对路径>`。wrapper 只在该目录包含普通 `ffmpeg.exe` 和
+`ffprobe.exe` 时把 `app.config.ffmpeg_dir` 指过去；不修改上游 `ROOT`。
+
+```powershell
+python -m unittest discover -s plugins\linkdown\tools -p "test_*.py"
+```
+
 ## 3. ffmpeg
 
 使用 yt-dlp FFmpeg-Builds 的 `win64 gpl-shared` ZIP：

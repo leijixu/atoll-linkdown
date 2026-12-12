@@ -1,6 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {defaultDownloadDir, parseJsonLine, publicTask, validateUrl} from './service.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {EventEmitter} from 'node:events';
+import {
+  buildVideoArgs,
+  createLinkdownService,
+  defaultDownloadDir,
+  parseJsonLine,
+  publicTask,
+  validateUrl,
+} from './service.mjs';
 
 test('视频链接只接受 http/https，并拒绝控制字符和超长值', () => {
   assert.equal(validateUrl(' https://example.com/a.mp4 '), 'https://example.com/a.mp4');
@@ -34,4 +45,127 @@ test('sidecar stdout 只解析最后一行 JSON', () => {
   assert.deepEqual(parseJsonLine('log\n{"ok":true}\n'), {ok: true});
   assert.equal(parseJsonLine('not json'), null);
   assert.equal(parseJsonLine(''), null);
+});
+
+test('runtime status exposes manifest metadata without the installed path', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-status-'));
+  const manifest = {
+    assetId: 'ffmpeg-test',
+    ffmpegVersion: 'N-test',
+    url: 'https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/test.tar.gz',
+    bytes: 100,
+    files: {
+      'ffmpeg.exe': {bytes: 60},
+      'ffprobe.exe': {bytes: 40},
+    },
+  };
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      runtimeManifest: manifest,
+      runtimeInstaller: {
+        status: async () => ({state: 'ready', path: 'C:\\private\\ffmpeg', installedAt: '2026-12-12T00:00:00.000Z'}),
+      },
+    });
+    assert.deepEqual(await service.runtimeStatus(), {
+      state: 'ready',
+      assetId: 'ffmpeg-test',
+      version: 'N-test',
+      source: manifest.url,
+      compressedBytes: 100,
+      installBytes: 100,
+      installedAt: '2026-12-12T00:00:00.000Z',
+      error: '',
+    });
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('runtime status reports an installer failure as invalid', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-status-error-'));
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      runtimeInstaller: {status: async () => { throw Error('runtime 损坏'); }},
+    });
+    const status = await service.runtimeStatus();
+    assert.equal(status.state, 'invalid');
+    assert.equal(status.error, 'runtime 损坏');
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('bundled runtime manifest reports missing without downloading', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-status-real-'));
+  try {
+    const manifest = JSON.parse(fs.readFileSync(new URL('./ffmpeg-runtime.json', import.meta.url), 'utf8'));
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      runtimeManifest: manifest,
+    });
+    const status = await service.runtimeStatus();
+    assert.equal(status.state, 'missing');
+    assert.equal(status.assetId, manifest.assetId);
+    assert.equal(status.compressedBytes, manifest.bytes);
+    assert.equal(status.installBytes, Object.values(manifest.files).reduce((total, row) => total + row.bytes, 0));
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('video arguments include --ffmpeg-dir only when the runtime is ready', () => {
+  const base = {
+    url: 'https://example.com/a.mp4',
+    dataRoot: 'G:\\data',
+    outDir: 'G:\\out',
+  };
+  const without = buildVideoArgs({...base, download: false, optionIndex: null});
+  assert.equal(without.includes('--ffmpeg-dir'), false);
+  const withRuntime = buildVideoArgs({
+    ...base,
+    download: true,
+    optionIndex: 2,
+    ffmpegDir: 'G:\\data\\runtime\\ffmpeg\\packages\\ffmpeg-test',
+  });
+  const index = withRuntime.indexOf('--ffmpeg-dir');
+  assert.ok(index > 0);
+  assert.equal(withRuntime[index + 1], 'G:\\data\\runtime\\ffmpeg\\packages\\ffmpeg-test');
+  assert.equal(withRuntime.includes('--download'), true);
+  assert.deepEqual(withRuntime.slice(-2), ['--option-index', '2']);
+});
+
+test('startVideo passes the verified runtime directory to link-core', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-spawn-'));
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.stdin = {write() {}};
+  child.exitCode = null;
+  child.kill = () => {};
+  let spawned = null;
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      spawnImpl: (exe, args, options) => {
+        spawned = {exe, args, options};
+        return child;
+      },
+    });
+    assert.deepEqual(await service.startVideo({url: 'https://example.com/a.mp4', download: true, optionIndex: 1}), {id: 1});
+    assert.equal(spawned.exe, 'link-core.exe');
+    const index = spawned.args.indexOf('--ffmpeg-dir');
+    assert.ok(index > 0);
+    assert.equal(spawned.args[index + 1], 'C:\\runtime\\ffmpeg');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
 });

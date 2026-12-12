@@ -1,4 +1,6 @@
 plugins/linkdown/service/
 plugins/linkdown/.tools/
+__pycache__/
+*.pyc
 .work/
 dist/

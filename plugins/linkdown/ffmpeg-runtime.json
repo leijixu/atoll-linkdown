@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "assetId": "ffmpeg-N-129784-gdbae3e20a8-20261210-win64-gpl-shared",
+  "ffmpegVersion": "N-129784-gdbae3e20a8-20261210",
+  "platform": "windows-x86_64",
+  "url": "https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/ffmpeg-N-129784-gdbae3e20a8-20261210-win64-gpl-shared.tar.gz",
+  "bytes": 80091820,
+  "sha256": "b8a8ee96e7a03a505b82fe85e17010d16a111170ebc262fe3fdf2f8bf801a0dd",
+  "files": {
+    "LICENSE.txt": {
+      "bytes": 35147,
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    "avcodec-63.dll": {
+      "bytes": 123425280,
+      "sha256": "cd48e6473aac7afeb8060c55e679146f8aea3c7d74ab8961b6c941e5ee960a3c"
+    },
+    "avdevice-63.dll": {
+      "bytes": 4950528,
+      "sha256": "b297c50a9d6ad24f4c655b55251d53db1cbad52de1b2eb1e77ad05378eb899a7"
+    },
+    "avfilter-12.dll": {
+      "bytes": 38180864,
+      "sha256": "91be3b2882eeeeae4054f4465759cd042ce406f691168c4a202f8a6d46d40b0e"
+    },
+    "avformat-63.dll": {
+      "bytes": 23347712,
+      "sha256": "94bd1282213e5c17c8b0d7a092789cb6c2fb9d15b91b5f739bf49f75e4a94a75"
+    },
+    "avutil-61.dll": {
+      "bytes": 3063808,
+      "sha256": "cd1dce4d910045cdd0840752f13ef1d361836ae6b6e3ae48b6baad4180e36de5"
+    },
+    "ffmpeg.exe": {
+      "bytes": 578560,
+      "sha256": "96b448939231613c354cb978d064c4cf38bdc5f52bda51fa2fa3fd2f80b64d10"
+    },
+    "ffprobe.exe": {
+      "bytes": 279040,
+      "sha256": "e020b110ba918b9e631408cb8cb7d0449f38baa6e81f346e8387a4ce793e3761"
+    },
+    "swresample-7.dll": {
+      "bytes": 754688,
+      "sha256": "76e756daf507f19b948f9d5ac4bf73860e0d7d79e9b7b30b71c40583ea869094"
+    },
+    "swscale-10.dll": {
+      "bytes": 2528768,
+      "sha256": "7505a036196078a1d01341107c74f99c5c9b02e910811d2d03cb554a06de14a0"
+    }
+  }
+}

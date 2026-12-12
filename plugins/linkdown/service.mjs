@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
+import {createFfmpegRuntimeInstaller} from './ffmpeg-runtime.mjs';
 
 const VIDEO_URL = /^https?:\/\//i;
 const MAX_TEXT = 4096;
@@ -43,6 +44,37 @@ export function publicTask(task) {
     logs: task.logs.slice(-5),
     result: task.result,
   };
+}
+
+export function publicRuntimeStatus(status, manifest) {
+  const installBytes = Object.values(manifest?.files ?? {}).reduce((total, row) => total + (Number(row.bytes) || 0), 0);
+  return {
+    state: status?.state || 'invalid',
+    assetId: manifest?.assetId || '',
+    version: manifest?.ffmpegVersion || '',
+    source: manifest?.url || '',
+    compressedBytes: Number(manifest?.bytes) || 0,
+    installBytes,
+    installedAt: status?.installedAt || '',
+    error: status?.error || '',
+  };
+}
+
+export function buildVideoArgs({url, download = false, optionIndex = null, dataRoot, outDir, ffmpegDir = ''}) {
+  const args = [
+    '--url',
+    url,
+    '--data-dir',
+    path.join(dataRoot, 'python-appdata'),
+    '--out',
+    outDir,
+    '--max-seconds',
+    '600',
+  ];
+  if (ffmpegDir) args.push('--ffmpeg-dir', ffmpegDir);
+  if (download) args.push('--download');
+  if (Number.isInteger(optionIndex) && optionIndex >= 0) args.push('--option-index', String(optionIndex));
+  return args;
 }
 
 function createPanEngine({exe, dataDirectory, downloadDirectory, spawnImpl = spawn}) {
@@ -153,11 +185,27 @@ function createPanEngine({exe, dataDirectory, downloadDirectory, spawnImpl = spa
   };
 }
 
-export function createLinkdownService({context, paths, spawnImpl = spawn}) {
+export function createLinkdownService({
+  context,
+  paths,
+  runtimeManifest = null,
+  runtimeInstaller = null,
+  spawnImpl = spawn,
+  initialDownloadDir = null,
+}) {
   if (!context?.dataDirectory) throw Error('插件数据目录不可用');
   const dataRoot = context.dataDirectory;
   const tmp = path.join(dataRoot, 'tmp');
   fs.mkdirSync(tmp, {recursive: true});
+  let runtime = runtimeInstaller;
+  let runtimeInitError = '';
+  if (!runtime && runtimeManifest) {
+    try {
+      runtime = createFfmpegRuntimeInstaller({dataDirectory: dataRoot, manifest: runtimeManifest});
+    } catch (error) {
+      runtimeInitError = error.message || 'ffmpeg runtime 清单无效';
+    }
+  }
   const pan = createPanEngine({
     exe: paths.panEngine,
     dataDirectory: path.join(dataRoot, 'pan'),
@@ -173,7 +221,7 @@ export function createLinkdownService({context, paths, spawnImpl = spawn}) {
   let dialogPending = false;
   let dialogError = '';
   let settingsError = '';
-  let settings = {downloadDir: defaultDownloadDir()};
+  let settings = {downloadDir: initialDownloadDir ? path.resolve(initialDownloadDir) : defaultDownloadDir()};
 
   async function readSettings() {
     try {
@@ -220,6 +268,26 @@ export function createLinkdownService({context, paths, spawnImpl = spawn}) {
     };
   }
 
+  async function runtimeStatus() {
+    if (runtimeInitError) return publicRuntimeStatus({state: 'invalid', error: runtimeInitError}, runtimeManifest);
+    if (!runtime) return publicRuntimeStatus({state: 'unavailable'}, runtimeManifest);
+    try {
+      return publicRuntimeStatus(await runtime.status(), runtimeManifest);
+    } catch (error) {
+      return publicRuntimeStatus({state: 'invalid', error: error.message || 'ffmpeg runtime 状态读取失败'}, runtimeManifest);
+    }
+  }
+
+  async function runtimeDirectory() {
+    if (!runtime) return '';
+    try {
+      const status = await runtime.status();
+      return status.state === 'ready' ? status.path : '';
+    } catch {
+      return '';
+    }
+  }
+
   function detect(text) {
     if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return Promise.reject(Error('链接文本无效'));
     return pan.call('detect', {text});
@@ -262,9 +330,11 @@ export function createLinkdownService({context, paths, spawnImpl = spawn}) {
     return {started: true};
   }
 
-  function startVideo({url, download = false, optionIndex = null}) {
+  async function startVideo({url, download = false, optionIndex = null}) {
     if (activeTask?.state === 'running') throw Error('已有视频任务正在进行');
     const target = validateUrl(url);
+    const ffmpegDir = await runtimeDirectory();
+    if (activeTask?.state === 'running') throw Error('已有视频任务正在进行');
     const dir = settings.downloadDir;
     fs.mkdirSync(dir, {recursive: true});
     const id = ++nextTask;
@@ -280,18 +350,7 @@ export function createLinkdownService({context, paths, spawnImpl = spawn}) {
     tasks.set(id, task);
     latestTask = task;
     activeTask = task;
-    const args = [
-      '--url',
-      target,
-      '--data-dir',
-      path.join(dataRoot, 'python-appdata'),
-      '--out',
-      dir,
-      '--max-seconds',
-      '600',
-    ];
-    if (download) args.push('--download');
-    if (Number.isInteger(optionIndex) && optionIndex >= 0) args.push('--option-index', String(optionIndex));
+    const args = buildVideoArgs({url: target, download, optionIndex, dataRoot, outDir: dir, ffmpegDir});
     const child = spawnImpl(paths.linkCore, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -351,5 +410,5 @@ export function createLinkdownService({context, paths, spawnImpl = spawn}) {
     await pan.stop();
   }
 
-  return {start, stop, view, detect, openShare, addShareTasks, listTasks, chooseFolder, startVideo, cancel};
+  return {start, stop, view, runtimeStatus, detect, openShare, addShareTasks, listTasks, chooseFolder, startVideo, cancel};
 }

@@ -1,6 +1,6 @@
 # ffmpeg runtime 首次下载设计
 
-状态：runtime 资产构建器和 SHA-256 校验安装器已实现；页面、backend 触发和 `link-core --ffmpeg-dir` 尚未接入。
+状态：runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 和 `link-core --ffmpeg-dir` 已实现；页面和下载触发尚未接入。
 目标版本：`0.2.x` 后续补丁。
 
 ## 结论
@@ -133,7 +133,7 @@ missing -> downloading -> verifying -> installing -> ready
 
 当前上游 `app.config.ffmpeg_dir()` 只在可执行文件旁的 `ffmpeg` 目录或 `_MEIPASS/ffmpeg` 查找。插件包目录不可作为可写 runtime 位置。
 
-修改 `plugins/linkdown/tools/link_core.py`：
+已修改 `plugins/linkdown/tools/link_core.py`：
 
 1. 增加 `--ffmpeg-dir <absolute path>`。
 2. 在 `from app import core` 之前，给 `app.config.ffmpeg_dir` 注入只读覆盖函数：
@@ -141,6 +141,22 @@ missing -> downloading -> verifying -> installing -> ready
    - 不修改 `app.config.ROOT`，避免影响其他上游路径。
 3. backend 启动 link-core 时传 `--ffmpeg-dir <dataRoot>/runtime/ffmpeg/packages/<assetId>`。
 4. runtime 未就绪时，link-core 不传该参数；页面或 backend 在下载前拦截需要 ffmpeg 的选项，不能让用户看到底层“找不到 ffmpeg”。
+
+backend 的只读状态命令是 `linkdown.runtimeStatus`。它返回
+`state`、`assetId`、`version`、`source`、`compressedBytes`、`installBytes`、
+`installedAt` 和 `error`，不返回本机安装绝对路径，也不会触发下载。当前
+manifest 随包为 `plugins/linkdown/ffmpeg-runtime.json`。
+
+`startVideo` 在 runtime 状态为 `ready` 时自动在 link-core 参数中加入
+`--ffmpeg-dir <已校验目录>`；`missing`、`invalid` 或 `unavailable` 时不加，保持
+解析和 Mega 可用。
+
+已用重新构建的 link-core 实测：
+
+- `--help` 包含 `--ffmpeg-dir`。
+- 相对路径返回 JSON 错误并退出 2。
+- 缺少 `ffprobe.exe` 返回 JSON 错误并退出 2。
+- 指向完整 ffmpeg 目录解析 W3Schools MP4 成功，输出 `mp4` 和音频选项。
 
 ## 安全边界
 
