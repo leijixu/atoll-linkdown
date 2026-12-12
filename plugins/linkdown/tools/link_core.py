@@ -8,7 +8,7 @@ import time
 
 def parse_args():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--url", required=True)
+    parser.add_argument("--url", default="")
     parser.add_argument("--data-dir", required=True)
     parser.add_argument("--out", default="")
     parser.add_argument("--download", action="store_true")
@@ -16,6 +16,9 @@ def parse_args():
     parser.add_argument("--ffmpeg-dir", default="")
     parser.add_argument("--cookies-from-browser", default="",
                         help="从本机浏览器读取 cookies：edge/chrome/firefox/brave/opera/vivaldi/chromium")
+    parser.add_argument("--bili-login", action="store_true", help="B 站扫码登录并保存 Cookie")
+    parser.add_argument("--bili-status", action="store_true", help="查询 B 站登录状态")
+    parser.add_argument("--bili-logout", action="store_true", help="退出 B 站登录并删除本地 Cookie")
     parser.add_argument("--no-ffmpeg", action="store_true",
                         help="调用方已确认缺少 ffmpeg：需要合并/转码的清晰度直接拒绝，不要产出分离文件")
     parser.add_argument("--max-seconds", type=int, default=180)
@@ -32,6 +35,71 @@ def normalize_cookie_browser(value):
     if name not in BROWSER_COOKIE_SOURCES:
         raise ValueError("不支持的浏览器 Cookie 来源")
     return name
+
+
+def bili_status():
+    from app import bilibili
+    info = bilibili.account_info()
+    print(json.dumps({"ok": True, "loggedIn": info is not None, "account": info}, ensure_ascii=False))
+    return 0
+
+
+def bili_logout():
+    from app import bilibili
+    bilibili.logout()
+    print(json.dumps({"ok": True}, ensure_ascii=False))
+    return 0
+
+
+def bili_login(max_seconds=180):
+    import base64
+    import io
+    import time
+
+    import segno
+    from app import bilibili
+
+    qr = bilibili.QrLogin()
+    url = qr.generate()
+    image = io.BytesIO()
+    segno.make(url, error="m").save(image, kind="png", scale=6, border=2)
+    print(json.dumps({
+        "event": "qr",
+        "url": url,
+        "png": base64.b64encode(image.getvalue()).decode("ascii"),
+    }, ensure_ascii=False), flush=True)
+
+    deadline = time.time() + max_seconds
+    last = None
+    failures = 0
+    while time.time() < deadline:
+        try:
+            status, message = qr.poll()
+            failures = 0
+        except Exception as error:  # noqa: BLE001 - 网络抖动不立刻判死
+            failures += 1
+            if failures >= 3:
+                print(json.dumps({"event": "error", "status": "error",
+                                  "message": str(error)}, ensure_ascii=False), flush=True)
+                return 1
+            time.sleep(2)
+            continue
+        if status != last:
+            print(json.dumps({"event": "status", "status": status, "message": message},
+                             ensure_ascii=False), flush=True)
+            last = status
+        if status == bilibili.SUCCESS:
+            info = bilibili.account_info()
+            print(json.dumps({"event": "success", "account": info}, ensure_ascii=False), flush=True)
+            return 0
+        if status in (bilibili.EXPIRED, bilibili.ERROR):
+            print(json.dumps({"event": "error", "status": status, "message": message},
+                             ensure_ascii=False), flush=True)
+            return 1
+        time.sleep(2)
+    print(json.dumps({"event": "error", "status": "timeout", "message": "二维码已超时"},
+                     ensure_ascii=False), flush=True)
+    return 1
 
 
 def option_needs_ffmpeg(option):
@@ -73,6 +141,16 @@ def main():
     os.environ["PYTHONIOENCODING"] = "utf-8"
     os.environ["TEMP"] = temp
     os.environ["TMP"] = temp
+
+    if args.bili_login:
+        sys.exit(bili_login())
+    if args.bili_status:
+        sys.exit(bili_status())
+    if args.bili_logout:
+        sys.exit(bili_logout())
+    if not args.url:
+        print(json.dumps({"ok": False, "error": "缺少 --url"}, ensure_ascii=False))
+        sys.exit(2)
 
     if not getattr(sys, "frozen", False):
         upstream = os.environ.get("LINKDOWN_UPSTREAM")

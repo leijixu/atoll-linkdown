@@ -7,6 +7,7 @@ const state = {
   settings: null,
   dialog: null,
   runtime: null,
+  bili: {login: {state: 'idle'}, account: null, loggedIn: false, checked: false},
   busy: false,
 };
 try {
@@ -85,6 +86,32 @@ function renderRuntime() {
   }
 }
 
+function renderBili() {
+  const bili = state.bili || {};
+  const login = bili.login || {state: 'idle'};
+  const account = bili.account || login.account || null;
+  const running = login.state === 'running' || login.state === 'starting';
+  const qr = $('bili-qr');
+  if (running && login.png) {
+    qr.src = `data:image/png;base64,${login.png}`;
+    qr.classList.remove('hidden');
+  } else {
+    qr.classList.add('hidden');
+    qr.removeAttribute('src');
+  }
+  let text = '未登录';
+  if (running) text = login.status === 'scanned' ? '已扫码，请在手机上确认' : '请用 B 站 App 扫码';
+  else if (login.state === 'success' || bili.loggedIn) {
+    text = account
+      ? `已登录：${account.name || 'B 站账号'}${account.vip ? `（${account.vip_label || '大会员'}）` : ''}`
+      : '已登录';
+  } else if (login.state === 'error') text = login.error || login.message || '登录失败';
+  $('bili-status-text').textContent = text;
+  $('bili-error').textContent = login.state === 'error' ? (login.error || login.message || '') : '';
+  $('bili-login').textContent = running ? '重新扫码' : '扫码登录';
+  $('bili-logout').classList.toggle('hidden', !(bili.loggedIn || login.state === 'success'));
+}
+
 async function call(method, params = {}) {
   if (!window.Atoll?.call) throw Error('Atoll 页面桥不可用');
   return window.Atoll.call(method, params);
@@ -105,6 +132,7 @@ function render() {
   $('pan-card').classList.toggle('hidden', !state.panTasks.length);
   $('error').textContent = state.settings?.error || state.dialog?.error || '';
   renderRuntime();
+  renderBili();
 
   if (state.detect) {
     const shares = state.detect.shares || [];
@@ -172,6 +200,13 @@ async function refresh() {
   } catch (reason) {
     state.runtime = {state: 'unavailable', error: reason.message || 'runtime 状态读取失败', installation: {state: 'idle'}};
   }
+  try {
+    state.bili.login = await call('linkdown.biliLoginStatus');
+    if (state.bili.login?.state === 'success' && state.bili.login.account) {
+      state.bili.account = state.bili.login.account;
+      state.bili.loggedIn = true;
+    }
+  } catch {}
   if (state.task?.state === 'done' && state.task.result?.options && state.task.kind === 'video-parse') {
     state.video = {url: state.task.url, result: state.task.result};
   }
@@ -181,6 +216,24 @@ async function refresh() {
     state.panTasks = [];
   }
   render();
+  if (!state.bili.checked) void loadBiliStatus();
+}
+
+let biliStatusLoading = false;
+async function loadBiliStatus() {
+  if (biliStatusLoading) return;
+  biliStatusLoading = true;
+  try {
+    const status = await call('linkdown.biliStatus');
+    state.bili.account = status.account || null;
+    state.bili.loggedIn = status.loggedIn === true;
+    state.bili.checked = true;
+    renderBili();
+  } catch {
+    state.bili.checked = true;
+  } finally {
+    biliStatusLoading = false;
+  }
 }
 
 let polling = null;
@@ -192,7 +245,9 @@ function poll() {
     } catch (reason) {
       error(reason.message);
     }
-    if (state.task?.state === 'running' || state.dialog?.pending || state.runtime?.installation?.state === 'running' || state.panTasks.some(row => ['queued', 'running'].includes(row.status))) poll();
+    if (state.task?.state === 'running' || state.dialog?.pending || state.runtime?.installation?.state === 'running'
+      || state.bili?.login?.state === 'running' || state.bili?.login?.state === 'starting'
+      || state.panTasks.some(row => ['queued', 'running'].includes(row.status))) poll();
   }, 1000);
 }
 
@@ -307,6 +362,28 @@ $('cookie-save').onclick = async () => {
     const view = await call('linkdown.setCookieBrowser', {browser: $('cookie-browser').value});
     state.settings = view.settings;
     render();
+  } catch (reason) {
+    error(reason.message);
+  }
+};
+$('bili-login').onclick = async () => {
+  error('');
+  try {
+    state.bili.login = await call('linkdown.biliLoginStart');
+    state.bili.checked = true;
+    renderBili();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
+};
+$('bili-logout').onclick = async () => {
+  error('');
+  try {
+    state.bili.login = await call('linkdown.biliLogout');
+    state.bili.account = null;
+    state.bili.loggedIn = false;
+    renderBili();
   } catch (reason) {
     error(reason.message);
   }

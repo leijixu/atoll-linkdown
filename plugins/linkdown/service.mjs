@@ -295,6 +295,10 @@ export function createLinkdownService({
   let runtimeInstallTask = null;
   let runtimeLastEvent = null;
   let lastParsed = null;
+  let biliLoginState = {state: 'idle', qr: '', png: '', status: '', message: '', account: null, error: '', startedAt: '', finishedAt: ''};
+  let biliLoginChild = null;
+  let biliLoginTimer = null;
+  let biliAccountCache = {at: 0, loggedIn: false, account: null};
 
   async function readSettings() {
     try {
@@ -334,6 +338,153 @@ export function createLinkdownService({
     if (value && !BROWSER_COOKIE_SOURCES.has(value)) throw Error('不支持的浏览器 Cookie 来源');
     await saveSettings({cookieBrowser: value});
     return view();
+  }
+
+  function biliLoginStatus() {
+    return {...biliLoginState};
+  }
+
+  function cleanupBiliLogin() {
+    if (biliLoginTimer) {
+      clearTimeout(biliLoginTimer);
+      biliLoginTimer = null;
+    }
+    biliLoginChild = null;
+  }
+
+  function runBiliCommand(args, timeoutMs = 20000) {
+    return new Promise((resolve, reject) => {
+      const child = spawnImpl(paths.linkCore, args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {...process.env, PYTHONIOENCODING: 'utf-8', TEMP: tmp, TMP: tmp},
+      });
+      let out = '';
+      let err = '';
+      const timer = setTimeout(() => {
+        child.kill();
+        reject(Error('B 站登录状态查询超时'));
+      }, timeoutMs);
+      child.stdout.on('data', chunk => {
+        out += chunk;
+        if (out.length > 1024 * 1024) out = out.slice(-512 * 1024);
+      });
+      child.stderr.on('data', chunk => {
+        err += chunk;
+        if (err.length > 8192) err = err.slice(-4096);
+      });
+      child.on('error', error => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      child.on('exit', code => {
+        clearTimeout(timer);
+        const row = parseJsonLine(out);
+        if (row) resolve(row);
+        else reject(Error(err.trim() || `link-core 退出 ${code}`));
+      });
+    });
+  }
+
+  async function biliAccountStatus(force = false) {
+    if (!force && Date.now() - biliAccountCache.at < 30000) return {...biliAccountCache};
+    try {
+      const row = await runBiliCommand(['--bili-status', '--data-dir', path.join(dataRoot, 'python-appdata')]);
+      biliAccountCache = {
+        at: Date.now(),
+        loggedIn: row.loggedIn === true,
+        account: row.account || null,
+      };
+    } catch (error) {
+      biliAccountCache = {at: Date.now(), loggedIn: false, account: null};
+      throw error;
+    }
+    return {...biliAccountCache};
+  }
+
+  function startBiliLogin() {
+    if (biliLoginChild) return biliLoginStatus();
+    biliLoginState = {
+      state: 'starting', qr: '', png: '', status: '', message: '',
+      account: biliAccountCache.account, error: '', startedAt: new Date().toISOString(), finishedAt: '',
+    };
+    const child = spawnImpl(paths.linkCore, ['--bili-login', '--data-dir', path.join(dataRoot, 'python-appdata')], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {...process.env, PYTHONIOENCODING: 'utf-8', TEMP: tmp, TMP: tmp},
+    });
+    biliLoginChild = child;
+    createInterface({input: child.stdout}).on('line', line => {
+      let row;
+      try {
+        row = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (row.event === 'qr') {
+        biliLoginState = {...biliLoginState, state: 'running', qr: row.url || '', png: row.png || ''};
+      } else if (row.event === 'status') {
+        biliLoginState = {...biliLoginState, status: row.status || '', message: row.message || ''};
+      } else if (row.event === 'success') {
+        biliLoginState = {
+          ...biliLoginState,
+          state: 'success',
+          status: 'success',
+          account: row.account || null,
+          finishedAt: new Date().toISOString(),
+        };
+        biliAccountCache = {at: Date.now(), loggedIn: true, account: row.account || null};
+        cleanupBiliLogin();
+      } else if (row.event === 'error') {
+        biliLoginState = {
+          ...biliLoginState,
+          state: 'error',
+          status: row.status || 'error',
+          message: row.message || '',
+          error: row.message || '登录失败',
+          finishedAt: new Date().toISOString(),
+        };
+        cleanupBiliLogin();
+      }
+    });
+    child.stderr.on('data', chunk => {
+      const text = String(chunk).trim();
+      if (text) biliLoginState = {...biliLoginState, message: text.slice(-300)};
+    });
+    child.on('exit', code => {
+      if (biliLoginState.state === 'starting' || biliLoginState.state === 'running') {
+        biliLoginState = {
+          ...biliLoginState,
+          state: 'error',
+          error: `登录进程退出 ${code}`,
+          finishedAt: new Date().toISOString(),
+        };
+      }
+      cleanupBiliLogin();
+    });
+    biliLoginTimer = setTimeout(() => {
+      if (!biliLoginChild) return;
+      biliLoginChild.kill();
+      biliLoginState = {...biliLoginState, state: 'error', error: '登录超时，请重试', finishedAt: new Date().toISOString()};
+      cleanupBiliLogin();
+    }, 200000);
+    biliLoginTimer.unref?.();
+    return biliLoginStatus();
+  }
+
+  function cancelBiliLogin() {
+    if (biliLoginChild) biliLoginChild.kill();
+    cleanupBiliLogin();
+    biliLoginState = {state: 'idle', qr: '', png: '', status: '', message: '', account: biliAccountCache.account, error: '', startedAt: '', finishedAt: ''};
+    return biliLoginStatus();
+  }
+
+  async function logoutBili() {
+    cancelBiliLogin();
+    await runBiliCommand(['--bili-logout', '--data-dir', path.join(dataRoot, 'python-appdata')], 15000).catch(() => null);
+    biliAccountCache = {at: Date.now(), loggedIn: false, account: null};
+    biliLoginState = {state: 'idle', qr: '', png: '', status: '', message: '', account: null, error: '', startedAt: '', finishedAt: ''};
+    return biliLoginStatus();
   }
 
   async function start() {
@@ -601,6 +752,8 @@ export function createLinkdownService({
   }
 
   async function stop() {
+    if (biliLoginChild) biliLoginChild.kill();
+    cleanupBiliLogin();
     if (activeChild) {
       activeChild.kill();
       activeChild = null;
@@ -621,6 +774,11 @@ export function createLinkdownService({
     listTasks,
     chooseFolder,
     setCookieBrowser,
+    biliLoginStatus,
+    startBiliLogin,
+    cancelBiliLogin,
+    biliAccountStatus,
+    logoutBili,
     startVideo,
     cancel,
     needsFfmpeg: option => optionNeedsFfmpeg(option),

@@ -43,7 +43,7 @@ $spec = Join-Path $work 'spec'
   --hidden-import app.runtime_update --hidden-import app.secure_store --hidden-import app.extractors `
   --hidden-import app.fastdl --hidden-import app.fastfd `
   --collect-submodules yt_dlp --collect-all yt_dlp_ejs --collect-all curl_cffi `
-  --collect-data certifi --collect-submodules Cryptodome (Join-Path $PSScriptRoot 'link_core.py')
+  --collect-data certifi --collect-submodules Cryptodome --collect-all segno (Join-Path $PSScriptRoot 'link_core.py')
 if ($LASTEXITCODE -ne 0) { throw "link-core 构建失败（exit $LASTEXITCODE）" }
 
 $built = Join-Path $dist 'link-core.exe'

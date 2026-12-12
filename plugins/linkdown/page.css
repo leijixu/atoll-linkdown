@@ -28,6 +28,15 @@ button:disabled { opacity: .5; cursor: default; }
 .entry small, .option small { margin-left: auto; flex: none; color: var(--dock-muted, #a1a1a6); }
 .option .hint { margin-left: auto; flex: none; font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, #e0a020 18%, transparent); color: #e0a020; }
 .option .hint + small { margin-left: 6px; }
+#bili-qr {
+  display: block;
+  width: 180px;
+  height: 180px;
+  margin: 10px 0;
+  padding: 8px;
+  border-radius: 12px;
+  background: #fff;
+}
 .option input[type="radio"] {
   appearance: none;
   -webkit-appearance: none;

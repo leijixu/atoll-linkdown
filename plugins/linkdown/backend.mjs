@@ -43,6 +43,11 @@ createPlugin({
     'linkdown.tasks': () => service.listTasks(),
     'linkdown.chooseFolder': () => service.chooseFolder(),
     'linkdown.setCookieBrowser': params => service.setCookieBrowser(String(params.browser ?? '')),
+    'linkdown.biliLoginStart': () => service.startBiliLogin(),
+    'linkdown.biliLoginStatus': () => service.biliLoginStatus(),
+    'linkdown.biliLoginCancel': () => service.cancelBiliLogin(),
+    'linkdown.biliStatus': () => service.biliAccountStatus(true),
+    'linkdown.biliLogout': () => service.logoutBili(),
     'linkdown.startVideo': params =>
       service.startVideo({
         url: String(params.url ?? ''),
