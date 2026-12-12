@@ -156,3 +156,20 @@
 - Firefox 的 Cookie 库通常可读，但本机 Firefox 没有 B 站登录态时仍只有 480P。
 - 即使读取到 Cookie，B 站会员番剧仍要求账号本身有 VIP。
 - npm 0.2.4 tarball：`36,702,633 B`，SHA-256 `b29d10bd5fa3b58ff294c068a8b449d0b61c1a4165653171f0e2cd89cb3d2115`。
+
+## 9. 0.2.5 B 站扫码登录
+
+`0.2.5` 新增 link-core `--bili-login` / `--bili-status` / `--bili-logout`，页面新增扫码登录卡片；
+登录 Cookie 写入 `python-appdata/VideoDownloader/bilibili.bin`，解析时由 `folder_cookies()` 自动加载。
+
+实机（默认 `C:\Users\李嘉轩\.atoll`）：
+
+- 0.2.5 安装成功，插件运行中，digest `3cd18ef1…e90646`。
+- 扫码登录成功：`泪记叙`，`vip=True`（大会员）。
+- `ep779775` 解析出 HDR 真彩 4K、SDR增强 4K、4K 超高清、1080P 高码率、1080P 高清、
+  720P、480P、360P 和多条音频。
+- 实际下载 1080P 高清（视频+音频合并）：
+  `C:\Users\李嘉轩\Downloads\链接下载器\1 冒险的结束 [1080P高清].mp4`，`264,836,508 B`。
+- 测试实例退出后主 Atoll 已恢复，Magpie 3.0.1 状态未变，linkdown 0.2.5 保留安装。
+
+浏览器 Cookie 仍作为高级选项保留；Edge/Chrome 运行时读不到数据库，扫码登录不受此限制。
