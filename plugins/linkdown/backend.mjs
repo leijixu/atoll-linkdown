@@ -36,6 +36,7 @@ createPlugin({
   commands: {
     'linkdown.view': () => service.view(),
     'linkdown.runtimeStatus': () => service.runtimeStatus(),
+    'linkdown.runtimeInstall': () => service.startRuntimeInstall(),
     'linkdown.detect': params => service.detect(String(params.text ?? '')),
     'linkdown.openShare': params => service.openShare(params.link, String(params.pwd ?? '')),
     'linkdown.addShareTasks': params => service.addShareTasks(params.sessionId, params.entries, String(params.saveDir ?? '')),

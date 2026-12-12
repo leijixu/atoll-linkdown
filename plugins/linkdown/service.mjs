@@ -46,7 +46,7 @@ export function publicTask(task) {
   };
 }
 
-export function publicRuntimeStatus(status, manifest) {
+export function publicRuntimeStatus(status, manifest, installation = null) {
   const installBytes = Object.values(manifest?.files ?? {}).reduce((total, row) => total + (Number(row.bytes) || 0), 0);
   return {
     state: status?.state || 'invalid',
@@ -57,6 +57,16 @@ export function publicRuntimeStatus(status, manifest) {
     installBytes,
     installedAt: status?.installedAt || '',
     error: status?.error || '',
+    installation: {
+      state: installation?.state || 'idle',
+      phase: installation?.phase || '',
+      received: Number(installation?.received) || 0,
+      total: Number(installation?.total) || 0,
+      percent: Number(installation?.percent) || 0,
+      startedAt: installation?.startedAt || '',
+      finishedAt: installation?.finishedAt || '',
+      error: installation?.error || '',
+    },
   };
 }
 
@@ -222,6 +232,8 @@ export function createLinkdownService({
   let dialogError = '';
   let settingsError = '';
   let settings = {downloadDir: initialDownloadDir ? path.resolve(initialDownloadDir) : defaultDownloadDir()};
+  let runtimeInstallState = {state: 'idle', phase: '', received: 0, total: 0, percent: 0, startedAt: '', finishedAt: '', error: ''};
+  let runtimeInstallTask = null;
 
   async function readSettings() {
     try {
@@ -269,13 +281,69 @@ export function createLinkdownService({
   }
 
   async function runtimeStatus() {
-    if (runtimeInitError) return publicRuntimeStatus({state: 'invalid', error: runtimeInitError}, runtimeManifest);
-    if (!runtime) return publicRuntimeStatus({state: 'unavailable'}, runtimeManifest);
+    const installation = {...runtimeInstallState};
+    if (runtimeInitError) return publicRuntimeStatus({state: 'invalid', error: runtimeInitError}, runtimeManifest, installation);
+    if (!runtime) return publicRuntimeStatus({state: 'unavailable'}, runtimeManifest, installation);
     try {
-      return publicRuntimeStatus(await runtime.status(), runtimeManifest);
+      return publicRuntimeStatus(await runtime.status(), runtimeManifest, installation);
     } catch (error) {
-      return publicRuntimeStatus({state: 'invalid', error: error.message || 'ffmpeg runtime 状态读取失败'}, runtimeManifest);
+      return publicRuntimeStatus({state: 'invalid', error: error.message || 'ffmpeg runtime 状态读取失败'}, runtimeManifest, installation);
     }
+  }
+
+  async function startRuntimeInstall() {
+    if (runtimeInitError) throw Error(runtimeInitError);
+    if (!runtime) throw Error('ffmpeg runtime 清单不可用');
+    const current = await runtimeStatus();
+    if (current.state === 'ready') return {started: false, status: current};
+    if (runtimeInstallTask) return {started: false, status: current};
+    const startedAt = new Date().toISOString();
+    runtimeInstallState = {
+      state: 'running',
+      phase: 'download',
+      received: 0,
+      total: Number(runtimeManifest?.bytes) || 0,
+      percent: 0,
+      startedAt,
+      finishedAt: '',
+      error: '',
+    };
+    runtimeInstallTask = (async () => {
+      try {
+        await runtime.install({
+          onProgress: row => {
+            runtimeInstallState = {
+              ...runtimeInstallState,
+              phase: row.phase || runtimeInstallState.phase,
+              received: Number(row.received) || 0,
+              total: Number(row.total) || runtimeInstallState.total,
+              percent: Number(row.percent) || 0,
+              error: '',
+            };
+          },
+        });
+        const installed = await runtime.status();
+        if (installed.state !== 'ready') throw Error(installed.error || 'ffmpeg runtime 安装后校验失败');
+        runtimeInstallState = {
+          ...runtimeInstallState,
+          state: 'complete',
+          phase: 'ready',
+          percent: 100,
+          finishedAt: new Date().toISOString(),
+        };
+      } catch (error) {
+        runtimeInstallState = {
+          ...runtimeInstallState,
+          state: 'error',
+          phase: '',
+          error: error.message || 'ffmpeg runtime 安装失败',
+          finishedAt: new Date().toISOString(),
+        };
+      } finally {
+        runtimeInstallTask = null;
+      }
+    })();
+    return {started: true, status: await runtimeStatus()};
   }
 
   async function runtimeDirectory() {
@@ -410,5 +478,5 @@ export function createLinkdownService({
     await pan.stop();
   }
 
-  return {start, stop, view, runtimeStatus, detect, openShare, addShareTasks, listTasks, chooseFolder, startVideo, cancel};
+  return {start, stop, view, runtimeStatus, startRuntimeInstall, detect, openShare, addShareTasks, listTasks, chooseFolder, startVideo, cancel};
 }

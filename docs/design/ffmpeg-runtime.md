@@ -1,6 +1,6 @@
 # ffmpeg runtime 首次下载设计
 
-状态：runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 和 `link-core --ffmpeg-dir` 已实现；页面和下载触发尚未接入。
+状态：runtime 资产构建器、SHA-256 校验安装器、backend 状态/后台安装命令、页面状态与安装按钮，以及 `link-core --ffmpeg-dir` 已实现。
 目标版本：`0.2.x` 后续补丁。
 
 ## 结论
@@ -94,11 +94,11 @@ LICENSE.txt
 
 用户第一次请求视频下载时：
 
-1. 页面显示“需要视频合并组件”，来源、版本、下载大小、解包后大小和 GPL-3.0 提示。
-2. 用户点击“下载组件”后才开始；取消不改变插件其他功能。
-3. 下载中显示进度、已下载/总量、当前阶段（下载/校验/解包/安装）。
-4. 失败时显示具体阶段和错误，提供重试；不静默回退到系统 ffmpeg。
-5. 已就绪后，后续视频下载不再提示。
+1. 插件页显示“视频合并组件”卡片，包含状态、版本、压缩大小、解包后大小和 SHA 提示。
+2. 用户点击“下载组件”后，页面先确认下载体积；确认后调用 `linkdown.runtimeInstall`。
+3. 后台任务立即返回，页面通过 `linkdown.runtimeStatus.installation` 轮询下载/校验/解包/安装进度。
+4. 失败时卡片显示具体错误和“重试下载”；不静默回退到系统 ffmpeg。
+5. 已就绪后卡片显示“已就绪”，安装按钮隐藏。
 
 解析本身不需要 ffmpeg，可以继续可用；需要多流合并、音频转码、片段下载的选项必须在下载前被拦截并提示 runtime 状态。
 
@@ -144,8 +144,11 @@ missing -> downloading -> verifying -> installing -> ready
 
 backend 的只读状态命令是 `linkdown.runtimeStatus`。它返回
 `state`、`assetId`、`version`、`source`、`compressedBytes`、`installBytes`、
-`installedAt` 和 `error`，不返回本机安装绝对路径，也不会触发下载。当前
+`installedAt`、`error` 和 `installation` 进度，不返回本机安装绝对路径，也不会触发下载。当前
 manifest 随包为 `plugins/linkdown/ffmpeg-runtime.json`。
+
+安装命令 `linkdown.runtimeInstall` 只启动后台任务并立即返回，避免 80 MB
+下载超过宿主单次调用超时；页面轮询 `linkdown.runtimeStatus`。
 
 `startVideo` 在 runtime 状态为 `ready` 时自动在 link-core 参数中加入
 `--ffmpeg-dir <已校验目录>`；`missing`、`invalid` 或 `unavailable` 时不加，保持
@@ -199,6 +202,13 @@ node --test plugins\linkdown\ffmpeg-runtime.test.mjs
 ```
 
 已覆盖构建确定性、SHA 错误、Range 续传、跳转白名单、路径穿越、未声明文件、重复安装跳过和安装后篡改检测。真实 runtime 资产也已在临时数据目录完成下载模拟、解包、逐文件校验和原子安装；测试后已删除临时安装目录。
+
+Atoll 3.0.1 隔离 home 实机验收：
+
+- 安装带新 UI/backend 的 `0.2.1` 开发包后，插件页显示“未安装”、`76.4 MB`、安装后 `188.0 MB` 和“下载组件”按钮。
+- 点击按钮调用 `linkdown.runtimeInstall`，后台任务启动；因 `v0.2.1` runtime 资产尚未上传，卡片按预期显示 `HTTP 404` 错误。
+- 预装真实 runtime 到隔离插件数据目录后，重新加载页面显示“已就绪”和 ffmpeg 版本，安装按钮隐藏。
+- 后台安装进度状态由单元测试覆盖；成功下载进度尚未在真实公共资产上验收。
 
 ## 当前实现入口
 

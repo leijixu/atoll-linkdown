@@ -6,6 +6,7 @@ const state = {
   panTasks: [],
   settings: null,
   dialog: null,
+  runtime: null,
   busy: false,
 };
 try {
@@ -26,9 +27,53 @@ const bytes = value => {
 const percent = task => task?.result?.download?.total
   ? `${Math.min(100, Math.round((task.result.download.downloaded / task.result.download.total) * 100))}%`
   : '';
+const runtimeLabels = {
+  missing: '未安装',
+  invalid: '需要修复',
+  unavailable: '不可用',
+  ready: '已就绪',
+};
+const phaseLabels = {
+  download: '下载',
+  verify: '校验',
+  extract: '解包',
+  install: '安装',
+  ready: '完成',
+};
 
 function error(message) {
   $('error').textContent = message || '';
+}
+
+function renderRuntime() {
+  const runtime = state.runtime;
+  const installation = runtime?.installation || {};
+  const running = installation.state === 'running';
+  const status = runtime?.state || 'invalid';
+  const label = running ? '下载中' : runtimeLabels[status] || '检查中';
+  $('runtime-state').textContent = label;
+  $('runtime-install').classList.toggle('hidden', running || !['missing', 'invalid'].includes(status) || !runtime?.assetId);
+  $('runtime-install').disabled = running;
+  $('runtime-install').textContent = installation.state === 'error' ? '重试下载' : status === 'invalid' ? '重新安装组件' : '下载组件';
+  $('runtime-progress').classList.toggle('hidden', !running);
+  const runtimeError = status === 'ready' ? '' : installation.error || runtime?.error || '';
+  $('runtime-error').textContent = running ? '' : runtimeError;
+  if (running) {
+    const total = Number(installation.total) || Number(runtime?.compressedBytes) || 0;
+    const received = Number(installation.received) || 0;
+    const pct = Math.max(0, Math.min(100, Number(installation.percent) || 0));
+    $('runtime-progress-bar').style.width = `${pct}%`;
+    $('runtime-progress-text').textContent = `${phaseLabels[installation.phase] || installation.phase || '安装'} ${pct}% · ${bytes(received)} / ${bytes(total)}`;
+  }
+  if (status === 'ready') {
+    $('runtime-detail').textContent = `ffmpeg ${runtime.version || ''} · 合并/转码已就绪`;
+  } else if (status === 'missing' || status === 'invalid') {
+    const size = bytes(runtime.compressedBytes);
+    const installed = bytes(runtime.installBytes);
+    $('runtime-detail').textContent = `首次下载 ${size || '未知大小'}，安装后约 ${installed || '未知大小'}；下载前会校验 SHA-256。`;
+  } else if (status === 'unavailable') {
+    $('runtime-detail').textContent = 'runtime 清单不可用，视频合并和转码不可用。';
+  }
 }
 
 async function call(method, params = {}) {
@@ -45,6 +90,7 @@ function render() {
   $('task-card').classList.toggle('hidden', !state.task);
   $('pan-card').classList.toggle('hidden', !state.panTasks.length);
   $('error').textContent = state.settings?.error || state.dialog?.error || '';
+  renderRuntime();
 
   if (state.detect) {
     const shares = state.detect.shares || [];
@@ -103,6 +149,11 @@ async function refresh() {
   state.settings = view.settings;
   state.dialog = view.dialog;
   state.task = view.task;
+  try {
+    state.runtime = await call('linkdown.runtimeStatus');
+  } catch (reason) {
+    state.runtime = {state: 'unavailable', error: reason.message || 'runtime 状态读取失败', installation: {state: 'idle'}};
+  }
   if (state.task?.state === 'done' && state.task.result?.options && state.task.kind === 'video-parse') {
     state.video = {url: state.task.url, result: state.task.result};
   }
@@ -123,7 +174,7 @@ function poll() {
     } catch (reason) {
       error(reason.message);
     }
-    if (state.task?.state === 'running' || state.dialog?.pending || state.panTasks.some(row => ['queued', 'running'].includes(row.status))) poll();
+    if (state.task?.state === 'running' || state.dialog?.pending || state.runtime?.installation?.state === 'running' || state.panTasks.some(row => ['queued', 'running'].includes(row.status))) poll();
   }, 1000);
 }
 
@@ -192,6 +243,22 @@ async function chooseFolder() {
   }
 }
 
+async function installRuntime() {
+  const runtime = state.runtime;
+  if (!runtime?.assetId) return;
+  const size = bytes(runtime.compressedBytes) || '未知大小';
+  if (!window.confirm(`下载 ffmpeg runtime？\n约 ${size}，来源为 GitHub Release。下载前会校验 SHA-256。`)) return;
+  error('');
+  try {
+    const result = await call('linkdown.runtimeInstall');
+    if (result?.status) state.runtime = result.status;
+    render();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
 async function cancelTask() {
   if (!state.task?.id) return;
   try {
@@ -206,6 +273,7 @@ async function cancelTask() {
 $('detect').onclick = detect;
 $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
+$('runtime-install').onclick = installRuntime;
 $('share-download').onclick = downloadShare;
 $('video-download').onclick = () => {
   const option = document.querySelector('input[name="quality"]:checked');

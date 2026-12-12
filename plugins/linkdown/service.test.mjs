@@ -77,6 +77,16 @@ test('runtime status exposes manifest metadata without the installed path', asyn
       installBytes: 100,
       installedAt: '2026-12-12T00:00:00.000Z',
       error: '',
+      installation: {
+        state: 'idle',
+        phase: '',
+        received: 0,
+        total: 0,
+        percent: 0,
+        startedAt: '',
+        finishedAt: '',
+        error: '',
+      },
     });
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
@@ -113,6 +123,54 @@ test('bundled runtime manifest reports missing without downloading', async () =>
     assert.equal(status.assetId, manifest.assetId);
     assert.equal(status.compressedBytes, manifest.bytes);
     assert.equal(status.installBytes, Object.values(manifest.files).reduce((total, row) => total + row.bytes, 0));
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('runtime install starts in the background, exposes progress and completes once', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-install-'));
+  const manifest = {
+    assetId: 'ffmpeg-test',
+    ffmpegVersion: 'N-test',
+    url: 'https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/test.tar.gz',
+    bytes: 100,
+    files: {
+      'ffmpeg.exe': {bytes: 60},
+      'ffprobe.exe': {bytes: 40},
+    },
+  };
+  let ready = false;
+  let finish;
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      runtimeManifest: manifest,
+      runtimeInstaller: {
+        status: async () => ready
+          ? {state: 'ready', path: 'C:\\runtime', installedAt: '2026-12-12T00:00:00.000Z'}
+          : {state: 'missing'},
+        install: async ({onProgress}) => {
+          onProgress({phase: 'download', received: 50, total: 100, percent: 50});
+          await new Promise(resolve => { finish = resolve; });
+          ready = true;
+        },
+      },
+    });
+    const started = await service.startRuntimeInstall();
+    assert.equal(started.started, true);
+    const running = await service.runtimeStatus();
+    assert.equal(running.installation.state, 'running');
+    assert.equal(running.installation.phase, 'download');
+    assert.equal(running.installation.percent, 50);
+    assert.equal(running.installation.received, 50);
+    finish();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const completed = await service.runtimeStatus();
+    assert.equal(completed.state, 'ready');
+    assert.equal(completed.installation.state, 'complete');
+    assert.equal(completed.installation.percent, 100);
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
   }

@@ -17,6 +17,22 @@
       <span id="state" class="state">启动中</span>
     </header>
 
+    <section id="runtime-card" class="card runtime-card">
+      <div class="runtime-head">
+        <div>
+          <h2>视频合并组件</h2>
+          <p id="runtime-detail" class="muted">正在检查 ffmpeg runtime…</p>
+        </div>
+        <span id="runtime-state" class="state">检查中</span>
+      </div>
+      <div id="runtime-progress" class="hidden">
+        <div class="progress"><i id="runtime-progress-bar"></i></div>
+        <p id="runtime-progress-text" class="muted"></p>
+      </div>
+      <p id="runtime-error" class="error" role="alert"></p>
+      <button id="runtime-install" class="primary hidden">下载组件</button>
+    </section>
+
     <section class="card">
       <label class="label" for="input">链接或分享文案</label>
       <textarea id="input" rows="4" placeholder="例如：https://www.bilibili.com/video/BV... 或网盘分享链接"></textarea>
