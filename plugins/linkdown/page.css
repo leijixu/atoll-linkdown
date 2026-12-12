@@ -26,6 +26,8 @@ button:disabled { opacity: .5; cursor: default; }
 .entry, .option { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; background: color-mix(in srgb, var(--dock-text, #f5f5f7) 6%, transparent); }
 .entry span, .option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .entry small, .option small { margin-left: auto; flex: none; color: var(--dock-muted, #a1a1a6); }
+.option .hint { margin-left: auto; flex: none; font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, #e0a020 18%, transparent); color: #e0a020; }
+.option .hint + small { margin-left: 6px; }
 .task-line { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
 .progress { height: 6px; margin: 6px 0; overflow: hidden; border-radius: 999px; background: color-mix(in srgb, var(--dock-text, #f5f5f7) 10%, transparent); }
 .progress > i { display: block; height: 100%; width: 0; background: var(--dock-accent, #2d6cdf); }

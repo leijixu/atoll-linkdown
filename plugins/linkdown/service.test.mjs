@@ -99,7 +99,10 @@ test('runtime status reports an installer failure as invalid', async () => {
     const service = createLinkdownService({
       context: {dataDirectory: data},
       paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
-      runtimeInstaller: {status: async () => { throw Error('runtime 损坏'); }},
+      runtimeInstaller: {
+        status: async () => { throw Error('runtime 损坏'); },
+        install: async () => { throw Error('不应下载'); },
+      },
     });
     const status = await service.runtimeStatus();
     assert.equal(status.state, 'invalid');
@@ -217,7 +220,10 @@ test('startVideo passes the verified runtime directory to link-core', async () =
         return child;
       },
     });
-    assert.deepEqual(await service.startVideo({url: 'https://example.com/a.mp4', download: true, optionIndex: 1}), {id: 1});
+    assert.deepEqual(await service.startVideo({url: 'https://example.com/a.mp4', download: true, optionIndex: 1}), {
+      id: 1,
+      ffmpeg: {required: false, state: 'ready', fallback: false, reason: 'not-needed', note: ''},
+    });
     assert.equal(spawned.exe, 'link-core.exe');
     const index = spawned.args.indexOf('--ffmpeg-dir');
     assert.ok(index > 0);

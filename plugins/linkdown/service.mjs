@@ -3,11 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {createFfmpegRuntimeInstaller} from './ffmpeg-runtime.mjs';
+import {createFfmpegRuntimeInstaller, createRuntimeAvailability} from './ffmpeg-runtime.mjs';
 
 const VIDEO_URL = /^https?:\/\//i;
 const MAX_TEXT = 4096;
 const MAX_URL = 2048;
+const RUNTIME_WAIT_MS = 90 * 1000;
 
 export function validateUrl(value) {
   if (typeof value !== 'string') throw Error('链接必须是文本');
@@ -43,6 +44,10 @@ export function publicTask(task) {
     error: task.error,
     logs: task.logs.slice(-5),
     result: task.result,
+    download: task.download === true,
+    optionIndex: Number.isInteger(task.optionIndex) ? task.optionIndex : null,
+    ffmpeg: task.ffmpeg ? {...task.ffmpeg} : null,
+    needsFfmpegByOption: Array.isArray(task.needsFfmpegByOption) ? [...task.needsFfmpegByOption] : null,
   };
 }
 
@@ -70,7 +75,7 @@ export function publicRuntimeStatus(status, manifest, installation = null) {
   };
 }
 
-export function buildVideoArgs({url, download = false, optionIndex = null, dataRoot, outDir, ffmpegDir = ''}) {
+export function buildVideoArgs({url, download = false, optionIndex = null, dataRoot, outDir, ffmpegDir = '', ffmpegRequired = false}) {
   const args = [
     '--url',
     url,
@@ -82,9 +87,43 @@ export function buildVideoArgs({url, download = false, optionIndex = null, dataR
     '600',
   ];
   if (ffmpegDir) args.push('--ffmpeg-dir', ffmpegDir);
+  // 运行时就绪时 link-core 自行合并；明确标记需要合并却拿不到 ffmpeg 时让 link-core 明确拒绝，
+  // 不能让它悄悄下载成「视频一条 + 音频一条」两个文件。
+  if (ffmpegRequired && !ffmpegDir) args.push('--no-ffmpeg');
   if (download) args.push('--download');
   if (Number.isInteger(optionIndex) && optionIndex >= 0) args.push('--option-index', String(optionIndex));
   return args;
+}
+
+/**
+ * 从 link-core 解析结果判断所选清晰度是否必须 ffmpeg。
+ * 上游把「视频流 + 分离的音轨」组合成一个选项（streams 两条），下载后要用 ffmpeg 合并；
+ * 纯音频转 FLAC/MP3 同样依赖 ffmpeg。Mega/网盘下载走 pan-engine，不受影响。
+ */
+export function selectionNeedsFfmpeg(result, optionIndex = null) {
+  const options = Array.isArray(result?.options) ? result.options : [];
+  if (!options.length) return false;
+  const pick = Number.isInteger(optionIndex) && optionIndex >= 0
+    ? options[optionIndex]
+    : (options.find(row => row.kind === 'video') || options.at(-1));
+  if (!pick || typeof pick !== 'object') return false;
+  return optionNeedsFfmpeg(pick);
+}
+
+/** 单个清晰度选项是否必须 ffmpeg。 */
+export function optionNeedsFfmpeg(option) {
+  if (!option || typeof option !== 'object') return false;
+  if (option.convert) return true;
+  const format = String(option.format || '');
+  const combined = /\+/.test(format) || /bestvideo/.test(format);
+  if (option.kind === 'video') {
+    return combined || (Array.isArray(option.streams) && option.streams.length > 1);
+  }
+  if (option.kind === 'audio') {
+    // 上游只在需要转编码时给 convert（如 FLAC/MP3）；没有它就不需要 ffmpeg。
+    return combined;
+  }
+  return false;
 }
 
 function createPanEngine({exe, dataDirectory, downloadDirectory, spawnImpl = spawn}) {
@@ -202,6 +241,9 @@ export function createLinkdownService({
   runtimeInstaller = null,
   spawnImpl = spawn,
   initialDownloadDir = null,
+  fetchImpl = globalThis.fetch,
+  now = Date.now,
+  runtimeWaitMs = RUNTIME_WAIT_MS,
 }) {
   if (!context?.dataDirectory) throw Error('插件数据目录不可用');
   const dataRoot = context.dataDirectory;
@@ -211,9 +253,21 @@ export function createLinkdownService({
   let runtimeInitError = '';
   if (!runtime && runtimeManifest) {
     try {
-      runtime = createFfmpegRuntimeInstaller({dataDirectory: dataRoot, manifest: runtimeManifest});
+      runtime = createFfmpegRuntimeInstaller({dataDirectory: dataRoot, manifest: runtimeManifest, fetchImpl, now});
     } catch (error) {
       runtimeInitError = error.message || 'ffmpeg runtime 清单无效';
+    }
+  }
+  let availability = null;
+  if (runtime) {
+    // 自造安装器可能只实现 status()（例如只读状态、无下载能力）：这时按“不可用”处理，
+    // 不把它当成缺少 install 的编程错误，页面上的 runtime 状态照常显示。
+    if (typeof runtime.install === 'function') {
+      try {
+        availability = createRuntimeAvailability({installer: runtime, now});
+      } catch (error) {
+        runtimeInitError = runtimeInitError || error.message || 'ffmpeg runtime 安装器不可用';
+      }
     }
   }
   const pan = createPanEngine({
@@ -234,6 +288,8 @@ export function createLinkdownService({
   let settings = {downloadDir: initialDownloadDir ? path.resolve(initialDownloadDir) : defaultDownloadDir()};
   let runtimeInstallState = {state: 'idle', phase: '', received: 0, total: 0, percent: 0, startedAt: '', finishedAt: '', error: ''};
   let runtimeInstallTask = null;
+  let runtimeLastEvent = null;
+  let lastParsed = null;
 
   async function readSettings() {
     try {
@@ -277,6 +333,10 @@ export function createLinkdownService({
       settings: {downloadDir: settings.downloadDir, error: settingsError},
       task: publicTask(latestTask),
       dialog: {pending: dialogPending, error: dialogError},
+      runtime: {
+        installing: availability ? availability.installing : false,
+        lastEvent: runtimeLastEvent ? {...runtimeLastEvent} : null,
+      },
     };
   }
 
@@ -398,10 +458,27 @@ export function createLinkdownService({
     return {started: true};
   }
 
-  async function startVideo({url, download = false, optionIndex = null}) {
+  async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null}) {
     if (activeTask?.state === 'running') throw Error('已有视频任务正在进行');
     const target = validateUrl(url);
-    const ffmpegDir = await runtimeDirectory();
+    // 首次需要高质量合并/转码时才下载 runtime。判断依据优先级：
+    // 1) 页面传来的 needsFfmpeg（按解析结果算好）；2) 最近一次解析结果的对应选项。
+    // 解析本身从不需要 ffmpeg，所以解析任务永远跳过等待。
+    const required = needsFfmpeg === true || (download === true && selectionNeedsFfmpeg(lastParsed, optionIndex));
+    let resolution = {state: 'skipped', reason: required ? 'runtime-unavailable' : 'not-needed', fallback: false};
+    if (required && availability) {
+      resolution = await availability.ensure({needed: true, waitMs: runtimeWaitMs});
+      runtimeLastEvent = {
+        at: new Date(now()).toISOString(),
+        state: resolution.state,
+        reason: resolution.reason,
+        fallback: resolution.fallback === true,
+        error: resolution.error || '',
+      };
+    }
+    const ffmpegDir = resolution.state === 'ready' && resolution.path
+      ? resolution.path
+      : await runtimeDirectory();
     if (activeTask?.state === 'running') throw Error('已有视频任务正在进行');
     const dir = settings.downloadDir;
     fs.mkdirSync(dir, {recursive: true});
@@ -414,11 +491,31 @@ export function createLinkdownService({
       error: '',
       logs: [],
       result: null,
+      download,
+      optionIndex,
+      ffmpeg: {
+        required,
+        state: ffmpegDir ? 'ready' : 'absent',
+        fallback: required && !ffmpegDir,
+        reason: resolution.reason,
+        note: required && !ffmpegDir ? ffmpegFallbackNote(resolution, download) : '',
+      },
     };
+    if (task.ffmpeg.fallback) task.logs.push(`[runtime] ${task.ffmpeg.note}`);
     tasks.set(id, task);
     latestTask = task;
     activeTask = task;
-    const args = buildVideoArgs({url: target, download, optionIndex, dataRoot, outDir: dir, ffmpegDir});
+    const args = buildVideoArgs({
+      url: target,
+      download,
+      optionIndex,
+      dataRoot,
+      outDir: dir,
+      ffmpegDir,
+      // 明确需要 ffmpeg 却拿不到目录时（含安装器没有下载能力），让 link-core 拒绝合并，
+      // 而不是悄悄下成「视频一条 + 音频一条」两个文件。
+      ffmpegRequired: required && !ffmpegDir,
+    });
     const child = spawnImpl(paths.linkCore, args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -444,17 +541,35 @@ export function createLinkdownService({
     child.on('exit', code => {
       if (task.state === 'cancelled') return;
       const row = parseJsonLine(stdout);
+      if (!download && row?.ok && Array.isArray(row.options)) {
+        // 解析完成后提前算出“选哪档要合并”，让页面在点下载前就知道会不会触发 runtime。
+        lastParsed = {url: target, options: row.options};
+        task.needsFfmpegByOption = row.options.map(optionNeedsFfmpeg);
+      }
       if (row?.ok && (!download || row.download?.ok)) {
         task.state = 'done';
         task.result = row;
       } else {
         task.state = 'error';
         task.error = row?.error || row?.download?.error || `视频核心退出 ${code}`;
+        if (task.ffmpeg.fallback) task.error = `${task.ffmpeg.note} ${task.error}`.trim();
       }
       activeChild = null;
       activeTask = null;
     });
-    return {id};
+    return {id, ffmpeg: {...task.ffmpeg}};
+  }
+
+  function ffmpegFallbackNote(resolution, download) {
+    const why = resolution.reason === 'timeout'
+      ? '视频合并组件还在下载（等待超时），本次先按无 ffmpeg 处理'
+      : resolution.reason === 'runtime-unavailable'
+        ? '视频合并组件不可用'
+        : '视频合并组件下载失败';
+    const detail = resolution.error ? `：${resolution.error}` : '';
+    return download
+      ? `${why}${detail}。需要合并或转码的清晰度已拒绝，解析和 Mega 网盘下载不受影响；可在插件页重试下载组件。`
+      : `${why}${detail}。解析继续可用。`;
   }
 
   function cancel(id) {
@@ -478,5 +593,20 @@ export function createLinkdownService({
     await pan.stop();
   }
 
-  return {start, stop, view, runtimeStatus, startRuntimeInstall, detect, openShare, addShareTasks, listTasks, chooseFolder, startVideo, cancel};
+  return {
+    start,
+    stop,
+    view,
+    runtimeStatus,
+    startRuntimeInstall,
+    detect,
+    openShare,
+    addShareTasks,
+    listTasks,
+    chooseFolder,
+    startVideo,
+    cancel,
+    needsFfmpeg: option => optionNeedsFfmpeg(option),
+    runtimeEnsure: (options = {}) => (availability ? availability.ensure(options) : Promise.resolve({state: 'skipped', reason: 'runtime-unavailable', fallback: true})),
+  };
 }

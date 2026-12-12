@@ -113,10 +113,13 @@ function render() {
   }
 
   if (state.video?.result) {
+    const needs = state.task?.needsFfmpegByOption || [];
+    const runtimeReady = state.runtime?.state === 'ready';
     $('video-title').textContent = state.video.result.title || '';
-    $('video-options').innerHTML = (state.video.result.options || []).map((option, index) =>
-      `<label class="option"><input type="radio" name="quality" value="${index}" ${index === 0 ? 'checked' : ''}><span>${esc(option.label)}</span><small>${bytes(option.size)}</small></label>`,
-    ).join('');
+    $('video-options').innerHTML = (state.video.result.options || []).map((option, index) => {
+      const need = option.needsFfmpeg === true || needs[index] === true;
+      return `<label class="option"><input type="radio" name="quality" value="${index}" data-needs="${need ? 1 : 0}" ${index === 0 ? 'checked' : ''}><span>${esc(option.label)}</span><small>${bytes(option.size)}</small>${need && !runtimeReady ? '<em class="hint">首次需下载合并组件</em>' : ''}</label>`;
+    }).join('');
   }
 
   if (state.task) {
@@ -130,6 +133,7 @@ function render() {
       <div class="progress"><i style="width:${Math.max(0, Math.min(100, progress))}%"></i></div>
       <div class="task-line"><span>${esc(task.result?.download?.filepath || task.url)}</span><small>${percent(task)}</small></div>
       ${task.error ? `<p class="error">${esc(task.error)}</p>` : ''}
+      ${task.ffmpeg?.fallback ? `<p class="error">${esc(task.ffmpeg.note)}</p>` : ''}
       ${task.state === 'running' ? '<button id="cancel-task">取消</button>' : ''}
       ${task.logs?.length ? `<pre>${esc(task.logs.join('\n'))}</pre>` : ''}
     `;
@@ -201,12 +205,22 @@ async function openShare(index) {
   }
 }
 
-async function startVideo(url, download = false, optionIndex = null) {
+async function startVideo(url, download = false, optionIndex = null, needsFfmpeg = false) {
   error('');
   try {
-    const row = await call('linkdown.startVideo', {url, download, optionIndex});
+    const row = await call('linkdown.startVideo', {url, download, optionIndex, needsFfmpeg: needsFfmpeg === true});
     state.video = download ? state.video : {url, result: null};
-    state.task = {id: row.id, kind: download ? 'video-download' : 'video-parse', state: 'running', url, logs: [], result: null};
+    state.task = {
+      id: row.id,
+      kind: download ? 'video-download' : 'video-parse',
+      state: 'running',
+      url,
+      download,
+      optionIndex,
+      ffmpeg: row.ffmpeg || null,
+      logs: [],
+      result: null,
+    };
     render();
     poll();
   } catch (reason) {
@@ -278,7 +292,15 @@ $('share-download').onclick = downloadShare;
 $('video-download').onclick = () => {
   const option = document.querySelector('input[name="quality"]:checked');
   if (!option || !state.video?.url) return error('请先解析并选择清晰度');
-  startVideo(state.video.url, true, Number(option.value));
+  const index = Number(option.value);
+  const flagged = state.task?.needsFfmpegByOption?.[index] === true
+    || state.video?.result?.options?.[index]?.needsFfmpeg === true;
+  if (flagged && state.runtime?.state !== 'ready') {
+    const size = bytes(state.runtime?.compressedBytes) || '约 80 MB';
+    const ok = window.confirm(`该清晰度需要视频合并组件。\n首次使用会自动下载 ffmpeg runtime（${size}），已固定 SHA-256，安装到插件数据目录。\n现在下载并继续？`);
+    if (!ok) return;
+  }
+  startVideo(state.video.url, true, index, flagged);
 };
 $('detect-result').onclick = event => {
   if (event.target.dataset.share !== undefined) openShare(Number(event.target.dataset.share));

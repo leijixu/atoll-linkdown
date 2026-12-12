@@ -486,3 +486,107 @@ export function createFfmpegRuntimeInstaller({dataDirectory, manifest: inputMani
     install,
   };
 }
+
+/**
+ * 首次需要高质量视频合并时的按需安装。
+ *
+ * 触发条件：`needed === true` 且当前 state 不是 `ready`。
+ * - 单飞：同一时刻只跑一个下载任务，重复调用复用同一个 Promise，不会重复下载。
+ * - 超时：超过 `waitMs` 只放弃等待，安装任务仍在后台继续；调用方拿到 reason=`timeout`。
+ * - 失败回退：下载/SHA/磁盘/锁任何一步失败，返回 `state=fallback` 和 `reason=install-failed`，
+ *   不抛异常、不改动已通过校验的旧 runtime；调用方据此继续走无 ffmpeg 的降级路径。
+ * - `missing`/`invalid` 是预期内的“还没下载”，不写错误；只有真实安装失败才记录错误。
+ */
+export function createRuntimeAvailability({installer, now = Date.now, defaultWaitMs = 90 * 1000}) {
+  if (!installer || typeof installer.status !== 'function' || typeof installer.install !== 'function') {
+    throw new TypeError('runtime availability 需要 status/install 的安装器');
+  }
+  // 后台下载任务的 Promise（生命周期 = 真正下载完成），与“某个调用者的等待”分开。
+  let task = null;
+  let lastError = '';
+
+  function installTask() {
+    if (task) return task;
+    const startedAt = now();
+    const pending = (async () => {
+      const status = await installer.status().catch(error => ({state: 'invalid', error: messageOf(error)}));
+      if (status.state === 'ready') {
+        return {state: 'ready', path: status.path, installedAt: status.installedAt || '', reason: 'already-ready', fallback: false};
+      }
+      if (status.state === 'unavailable' || status.state === 'disabled') {
+        return {state: 'fallback', reason: 'runtime-unavailable', fallback: true, error: status.error || ''};
+      }
+      try {
+        const installed = await installer.install({onProgress: () => {}});
+        if (installed.state !== 'ready') {
+          lastError = installed.error || 'ffmpeg runtime 安装后校验失败';
+          return {state: 'fallback', reason: 'install-failed', fallback: true, error: lastError};
+        }
+        lastError = '';
+        return {state: 'ready', path: installed.path, installedAt: installed.installedAt || '', reason: 'installed', fallback: false, alreadyInstalled: installed.alreadyInstalled === true};
+      } catch (error) {
+        lastError = messageOf(error);
+        return {state: 'fallback', reason: 'install-failed', fallback: true, error: lastError};
+      }
+    })().then(result => ({...result, elapsedMs: now() - startedAt}));
+    const tracked = pending.finally(() => {
+      if (task === tracked) task = null;
+    });
+    // 没有调用者再等它时也不能成为 unhandled rejection。
+    tracked.catch(() => {});
+    task = tracked;
+    return task;
+  }
+
+  return {
+    get lastError() {
+      return lastError;
+    },
+    get installing() {
+      return task !== null;
+    },
+    /**
+     * 按需安装（单飞）。
+     * - 已有下载在跑：直接复用该任务的完整结果，不叠加自己的超时。
+     * - 需要新开：`waitMs` 只约束本次调用的等待；超时后后台下载继续，`installing` 仍为 true。
+     * @param {{needed: boolean, waitMs?: number}} options
+     * @returns {Promise<{state: string, reason: string, fallback: boolean, path?: string}>}
+     */
+    async ensure(options = {}) {
+      if (options?.needed !== true) return {state: 'skipped', reason: 'not-needed', fallback: false};
+      const reuse = task !== null;
+      const pending = installTask();
+      if (reuse) return pending;
+      const waitMs = Number.isFinite(options.waitMs) && options.waitMs >= 0 ? options.waitMs : defaultWaitMs;
+      const outcome = await withTimeout(pending, waitMs);
+      if (outcome === TIMEOUT) {
+        return {
+          state: 'fallback',
+          reason: 'timeout',
+          fallback: true,
+          error: `等待 ffmpeg runtime 下载超过 ${Math.round(waitMs / 1000)} 秒`,
+          stillInstalling: true,
+        };
+      }
+      return outcome;
+    },
+  };
+}
+
+function withTimeout(promise, ms) {
+  if (!Number.isFinite(ms)) return promise;
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise(resolve => {
+      timer = setTimeout(() => resolve(TIMEOUT), ms);
+      timer.unref?.();
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+function messageOf(error) {
+  return (error && (error.message || String(error))) || '未知错误';
+}
+
+const TIMEOUT = Symbol('runtime-timeout');

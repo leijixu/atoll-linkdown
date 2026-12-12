@@ -14,8 +14,21 @@ def parse_args():
     parser.add_argument("--download", action="store_true")
     parser.add_argument("--option-index", type=int, default=-1)
     parser.add_argument("--ffmpeg-dir", default="")
+    parser.add_argument("--no-ffmpeg", action="store_true",
+                        help="调用方已确认缺少 ffmpeg：需要合并/转码的清晰度直接拒绝，不要产出分离文件")
     parser.add_argument("--max-seconds", type=int, default=180)
     return parser.parse_args()
+
+
+def option_needs_ffmpeg(option):
+    """需要合并/转码的选项：多流合并（视频+音轨）、指定转换编码。纯解析不受影响。"""
+    if getattr(option, "convert", ""):
+        return True
+    streams = getattr(option, "streams", None) or []
+    fmt = str(getattr(option, "format", "") or "")
+    if "+" in fmt or "bestvideo" in fmt:
+        return True
+    return len(streams) > 1
 
 
 def resolve_ffmpeg_dir(value):
@@ -132,6 +145,7 @@ def main():
                 "res": option.res,
                 "size": option.size,
                 "streams": option.streams,
+                "needsFfmpeg": option_needs_ffmpeg(option) if not ffmpeg_dir else False,
             }
             for option in video.options
         ],
@@ -146,6 +160,15 @@ def main():
         else:
             videos = [row for row in video.options if row.kind == "video"]
             option = min(videos, key=lambda row: (row.res or 99999, row.size or 0)) if videos else video.options[-1]
+        if args.no_ffmpeg and not ffmpeg_dir and option_needs_ffmpeg(option):
+            result["download"] = {
+                "ok": False,
+                "needsFfmpeg": True,
+                "error": "该清晰度需要视频合并组件（ffmpeg），组件未就绪；可改用单流清晰度，或在插件页重试下载组件。",
+            }
+            print(json.dumps(result, ensure_ascii=False))
+            sys.stdout.flush()
+            os._exit(1)
         updates = []
 
         def on_update(task):

@@ -44,5 +44,38 @@ class FfmpegDirTests(unittest.TestCase):
         )
 
 
+class OptionNeedsFfmpegTests(unittest.TestCase):
+    class Option:
+        def __init__(self, kind="video", fmt="137", streams=None, convert=""):
+            self.kind = kind
+            self.format = fmt
+            self.streams = streams or []
+            self.convert = convert
+
+    def test_single_stream_video_does_not_need_ffmpeg(self):
+        self.assertFalse(LINK_CORE.option_needs_ffmpeg(self.Option(streams=[("137", 10)])))
+
+    def test_video_plus_audio_streams_need_ffmpeg(self):
+        self.assertTrue(LINK_CORE.option_needs_ffmpeg(self.Option(streams=[("137", 10), ("140", 2)])))
+
+    def test_plus_selector_needs_ffmpeg(self):
+        self.assertTrue(LINK_CORE.option_needs_ffmpeg(self.Option(fmt="137+140")))
+        self.assertTrue(LINK_CORE.option_needs_ffmpeg(self.Option(fmt="bestvideo+bestaudio")))
+
+    def test_convert_needs_ffmpeg(self):
+        self.assertTrue(LINK_CORE.option_needs_ffmpeg(self.Option(kind="audio", fmt="251", convert="flac")))
+        self.assertTrue(LINK_CORE.option_needs_ffmpeg(self.Option(kind="audio", fmt="251", convert="mp3")))
+
+    def test_untagged_audio_without_convert_does_not_need_ffmpeg(self):
+        # 「仅音频 · 转为 MP3」在上游由 convert="mp3" 标记；只有 format 名时不能过度触发下载。
+        self.assertFalse(LINK_CORE.option_needs_ffmpeg(self.Option(kind="audio", fmt="mp3")))
+
+    def test_plain_audio_does_not_need_ffmpeg(self):
+        self.assertFalse(LINK_CORE.option_needs_ffmpeg(self.Option(kind="audio", fmt="140", streams=[("140", 2)])))
+
+    def test_gallery_does_not_need_ffmpeg(self):
+        self.assertFalse(LINK_CORE.option_needs_ffmpeg(self.Option(kind="gallery", fmt="gallery")))
+
+
 if __name__ == "__main__":
     unittest.main()
