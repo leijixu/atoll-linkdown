@@ -20,7 +20,8 @@
 - `0.1.0`：完整的 GitHub Release 包，包含 ffmpeg；适合维护者验收，不适合直接发 npm。
 - `0.2.0`：无 ffmpeg 的 npm 候选包 `atoll-plugin-linkdown-0.2.0.tgz`，`36,685,796 B`。已在 Atoll 3.0.1 隔离 home 中完成第三方 npm 搜索、安装、启动和 Mega 识别；**尚未发布到公共 npm**。
 - `0.2.1`：ffmpeg runtime 正式 Release，`80,091,820 B`，SHA-256 `b8a8ee96e7a03a505b82fe85e17010d16a111170ebc262fe3fdf2f8bf801a0dd`。同一 Release 已提供 FFmpeg/Builds 源码、127/127 外部依赖源码缓存（2,256,127,376 B，两分卷）和 crosstool-NG 工具链源码，公网重下验哈希通过。
-- `0.2.2`：无 scope npm 包 `atoll-plugin-linkdown@0.2.2` 已发布到 npmjs（`latest`），npmmirror 已同步。发布 tarball `36,722,763 B`，SHA-256 `26aaf9637711c4d921fa74ea24b7e318dd14f8b5eb48524a35026e3e443f68f7`；公共 npm 安装、`bin/install.mjs` 和插件 ZIP 哈希均已验证。Atoll 第三方页的搜索/安装/启动/Mega UI 验收待主人给定的短暂停窗口。
+- `0.2.2`：无 scope npm 包 `atoll-plugin-linkdown@0.2.2`，发布 tarball `36,722,763 B`，SHA-256 `26aaf9637711c4d921fa74ea24b7e318dd14f8b5eb48524a35026e3e443f68f7`。它是按官方商店样例做的嵌套 `.atoll-plugin` 单文件，**不符合 Atoll 第三方页契约**，安装会报“缺少 plugin.json”，已被 `0.2.3` 取代，勿用。
+- `0.2.3`：修正为第三方页要求的裸插件树（`package/plugin.json` + `README.md` + 资源，`package.json` 也列入 `plugin.json.files`）。发布 tarball `36,697,943 B`，SHA-256 `59fe11f3c3bb5853f11d1a9ab7e1c0c34b3c7270d5f04aef66d3da4cb22f85a3`，npmjs `latest`。Atoll 3.0.1 隔离实机已完成安装、启动和 Mega 文件下载（`68,680,131 B`，100%）。
 - npm 候选包不包含 ffmpeg，只用于验证分发和安装链路。需要音视频合并、剪辑或转码的视频下载仍依赖后续的首装 runtime；方案见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
 隔离宿主验收使用 [`docs/testing/atoll-thirdparty-npm.md`](docs/testing/atoll-thirdparty-npm.md)，不要对真实 `.atoll` home 手工改配置。第三方插件没有官方 catalog 的自动更新保证。

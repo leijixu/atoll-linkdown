@@ -124,3 +124,14 @@
 
 修复：`0.2.3` 改为裸插件树（`package/plugin.json` + `README.md` + 资源，含
 `package.json` 并列入 `plugin.json.files`，无嵌套 ZIP、无 `bin/install.mjs`）。
+
+0.2.3 复测（2026-12-12 21:18）：
+
+- 通过 Tauri `extension_thirdparty {action:'install', query:'atoll-plugin-linkdown@0.2.3', confirm:true}` 直接安装；
+  默认 30 s 下载超时在约 42 s 失败，设置 `ATOLL_PLUGIN_DOWNLOAD_TIMEOUT_SECS=180` 后 23.4 s 成功。
+- 安装登记 `leijixu.linkdown` 0.2.3，digest `59fe11f3…b36763`，插件进程运行中。
+- Mega 公开文件 `MPV-VVCEasy-ArchLinux-x64.7z`：68,680,131 B，任务 `completed 100%`，
+  落盘 `C:\Users\李嘉轩\Downloads\链接下载器\MPV-VVCEasy-ArchLinux-x64.7z`。
+- npmmirror 在发布后仍缓存 0.2.2，Atoll 搜索仍显示 0.2.2；0.2.3 通过 npmjs 元数据/spec 安装验证。
+- 测试实例已退出，主 Atoll 已重启；`/health` island/pet ready，Magpie 3.0.1 状态与切换前一致，
+  linkdown 0.2.3 按主人批准保留安装。
