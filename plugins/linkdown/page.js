@@ -2,7 +2,11 @@ const state = {
   detect: null,
   share: null,
   video: null,
+  expand: null,
+  expandKey: '',
+  collectionSelected: new Set(),
   task: null,
+  videoQueue: [],
   panTasks: [],
   settings: null,
   dialog: null,
@@ -77,6 +81,82 @@ function renderRuntime() {
   }
 }
 
+const formatDuration = value => {
+  const total = Math.round(Number(value) || 0);
+  if (!total) return '';
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  return hours
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+    : `${minutes}:${String(seconds).padStart(2, '0')}`;
+};
+
+function setExpand(url, expand) {
+  const entries = Array.isArray(expand?.entries) ? expand.entries : [];
+  const key = `${url}|${expand?.kind || ''}|${expand?.title || ''}|${entries.length}`;
+  if (state.expandKey !== key) {
+    state.expandKey = key;
+    state.collectionSelected = new Set();
+    const current = Number.isInteger(expand?.current) ? expand.current : -1;
+    if (current >= 0 && current < entries.length) state.collectionSelected.add(current);
+  }
+  state.expand = {url, result: expand};
+}
+
+function renderCollection() {
+  const expand = state.expand?.result;
+  $('collection-card').classList.toggle('hidden', !expand);
+  if (!expand) return;
+  const entries = Array.isArray(expand.entries) ? expand.entries : [];
+  $('collection-heading').textContent = `${expand.kind || '选集'} · ${entries.length} 集`;
+  $('collection-title').textContent = expand.title || state.expand.url || '';
+  $('collection-entries').innerHTML = entries.map((entry, index) => {
+    const checked = state.collectionSelected.has(index) ? 'checked' : '';
+    const current = index === Number(expand.current) ? ' current' : '';
+    return `<label class="entry${current}"><input type="checkbox" data-episode="${index}" ${checked}><span>${esc(entry.title || entry.url)}</span><small>${esc(formatDuration(entry.duration))}</small></label>`;
+  }).join('') || '<p class="muted">没有可选择的剧集。</p>';
+  $('collection-status').textContent = `已选 ${state.collectionSelected.size} / ${entries.length} 集`;
+}
+
+function renderQueue() {
+  const queue = state.videoQueue || [];
+  $('queue-card').classList.toggle('hidden', !queue.length);
+  if (!queue.length) return;
+  const labels = {
+    queued: '排队中',
+    starting: '准备中',
+    running: '下载中',
+    done: '已完成',
+    error: '失败',
+    cancelled: '已取消',
+  };
+  const done = queue.filter(task => task.state === 'done').length;
+  $('queue-count').textContent = `${done}/${queue.length} 完成`;
+  $('queue-entries').innerHTML = queue.map(task => {
+    const download = task.result?.download;
+    const pct = task.state === 'done'
+      ? 100
+      : download?.total
+        ? Math.max(0, Math.min(100, Math.round(download.downloaded / download.total * 100)))
+        : 0;
+    const canCancel = ['queued', 'starting', 'running'].includes(task.state);
+    const canRetry = ['error', 'cancelled'].includes(task.state);
+    const showProgress = ['running', 'done'].includes(task.state) && (pct > 0 || task.state === 'done');
+    const actions = [
+      canCancel ? `<button data-queue-action="cancel" data-id="${task.id}">取消</button>` : '',
+      canRetry ? `<button data-queue-action="retry" data-id="${task.id}">重试</button>` : '',
+    ].join('');
+    return `<div class="entry queue-entry">
+      <span class="queue-title">${esc(task.title || task.url)}</span>
+      <div class="queue-actions">${actions}</div>
+      <span class="queue-meta">${esc(labels[task.state] || task.state)}${pct > 0 ? ` · ${pct}%` : ''}</span>
+      ${showProgress ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ''}
+      ${task.error ? `<p class="error">${esc(task.error)}</p>` : ''}
+    </div>`;
+  }).join('');
+}
+
 async function call(method, params = {}) {
   if (!window.Atoll?.call) throw Error('Atoll 页面桥不可用');
   return window.Atoll.call(method, params);
@@ -88,10 +168,14 @@ function render() {
   $('detect-card').classList.toggle('hidden', !state.detect);
   $('share-card').classList.toggle('hidden', !state.share);
   $('video-card').classList.toggle('hidden', !state.video?.result);
-  $('task-card').classList.toggle('hidden', !state.task);
+  const taskInQueue = state.task && state.videoQueue.some(task => task.id === state.task.id);
+  const parseDoneInCollection = state.expand && state.task?.kind === 'video-parse' && state.task?.state === 'done';
+  $('task-card').classList.toggle('hidden', !state.task || taskInQueue || parseDoneInCollection);
   $('pan-card').classList.toggle('hidden', !state.panTasks.length);
   $('error').textContent = state.settings?.error || state.dialog?.error || '';
   renderRuntime();
+  renderCollection();
+  renderQueue();
   if (state.detect) {
     const shares = state.detect.shares || [];
     const direct = state.detect.direct || [];
@@ -162,13 +246,26 @@ async function refresh() {
   state.settings = view.settings;
   state.dialog = view.dialog;
   state.task = view.task;
+  state.videoQueue = Array.isArray(view.videoQueue) ? view.videoQueue : [];
   try {
     state.runtime = await call('linkdown.runtimeStatus');
   } catch (reason) {
     state.runtime = {state: 'unavailable', error: reason.message || 'runtime 状态读取失败', installation: {state: 'idle'}};
   }
-  if (state.task?.state === 'done' && state.task.result?.options && state.task.kind === 'video-parse') {
-    state.video = {url: state.task.url, result: state.task.result};
+  if (state.task?.state === 'done' && state.task.kind === 'video-parse') {
+    if (state.task.result?.options) {
+      state.video = {url: state.task.url, result: state.task.result};
+      if (state.task.result.collection) {
+        setExpand(state.task.url, state.task.result.collection);
+      } else {
+        state.expand = null;
+        state.expandKey = '';
+        state.collectionSelected = new Set();
+      }
+    } else if (state.task.result?.expand) {
+      setExpand(state.task.url, state.task.result.expand);
+      state.video = null;
+    }
   }
   try {
     state.panTasks = await call('linkdown.tasks');
@@ -206,6 +303,7 @@ function poll() {
       error(reason.message);
     }
     if (state.task?.state === 'running' || state.dialog?.pending || state.runtime?.installation?.state === 'running'
+      || state.videoQueue.some(task => ['queued', 'starting', 'running'].includes(task.state))
       || state.panTasks.some(row => ['queued', 'running'].includes(row.status))) poll();
   }, 1000);
 }
@@ -237,6 +335,11 @@ async function startVideo(url, download = false, optionIndex = null, needsFfmpeg
   error('');
   try {
     const row = await call('linkdown.startVideo', {url, download, optionIndex, needsFfmpeg: needsFfmpeg === true});
+    if (!download) {
+      state.expand = null;
+      state.expandKey = '';
+      state.collectionSelected = new Set();
+    }
     state.video = download ? state.video : {url, result: null};
     state.task = {
       id: row.id,
@@ -312,6 +415,48 @@ async function cancelTask() {
   }
 }
 
+async function downloadCollection() {
+  const expand = state.expand?.result;
+  if (!expand) return;
+  const entries = (expand.entries || []).filter((_, index) => state.collectionSelected.has(index));
+  if (!entries.length) return error('请至少选择一集');
+  const quality = $('batch-quality').value;
+  const preferKind = quality === 'audio' ? 'audio' : 'video';
+  const preferRes = preferKind === 'audio' || quality === 'best' ? 0 : Number(quality);
+  error('');
+  try {
+    const result = await call('linkdown.enqueueVideos', {
+      items: entries.map(entry => ({url: entry.url, title: entry.title || ''})),
+      preferRes,
+      preferKind,
+    });
+    state.videoQueue = Array.isArray(result.videoQueue) ? result.videoQueue : [];
+    state.task = result.task || state.task;
+    render();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
+async function handleQueueAction(event) {
+  const button = event.target.closest?.('button[data-queue-action]');
+  if (!button) return;
+  error('');
+  try {
+    const id = Number(button.dataset.id);
+    const view = button.dataset.queueAction === 'retry'
+      ? await call('linkdown.retryVideo', {id})
+      : await call('linkdown.cancel', {id});
+    if (Array.isArray(view?.videoQueue)) state.videoQueue = view.videoQueue;
+    if (view?.task) state.task = view.task;
+    render();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
 $('detect').onclick = detect;
 $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
@@ -326,6 +471,25 @@ const openSettings = async () => {
 $('open-settings').onclick = openSettings;
 $('runtime-install').onclick = installRuntime;
 $('share-download').onclick = downloadShare;
+$('collection-all').onclick = () => {
+  const entries = state.expand?.result?.entries || [];
+  state.collectionSelected = new Set(entries.map((_, index) => index));
+  renderCollection();
+};
+$('collection-none').onclick = () => {
+  state.collectionSelected = new Set();
+  renderCollection();
+};
+$('collection-entries').onchange = event => {
+  const input = event.target.closest?.('input[data-episode]');
+  if (!input) return;
+  const index = Number(input.dataset.episode);
+  if (input.checked) state.collectionSelected.add(index);
+  else state.collectionSelected.delete(index);
+  renderCollection();
+};
+$('collection-download').onclick = downloadCollection;
+$('queue-entries').onclick = handleQueueAction;
 $('video-download').onclick = () => {
   const option = document.querySelector('input[name="quality"]:checked');
   if (!option || !state.video?.url) return error('请先解析并选择清晰度');

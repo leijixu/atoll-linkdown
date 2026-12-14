@@ -253,6 +253,8 @@ test('video arguments include --ffmpeg-dir only when the runtime is ready', () =
   assert.deepEqual(withRuntime.slice(withRuntime.indexOf('--proxy'), withRuntime.indexOf('--proxy') + 2), ['--proxy', 'http://127.0.0.1:7890']);
   assert.equal(withRuntime.includes('--download'), true);
   assert.deepEqual(withRuntime.slice(-2), ['--option-index', '2']);
+  const batch = buildVideoArgs({...base, preferRes: 1080});
+  assert.deepEqual(batch.slice(batch.indexOf('--prefer-res'), batch.indexOf('--prefer-res') + 2), ['--prefer-res', '1080']);
 });
 
 test('startVideo passes the verified runtime directory to link-core', async () => {
@@ -284,6 +286,124 @@ test('startVideo passes the verified runtime directory to link-core', async () =
     assert.ok(index > 0);
     assert.equal(spawned.args[index + 1], 'C:\\runtime\\ffmpeg');
     await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+function makeChild() {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.stdin = {write() {}};
+  child.exitCode = null;
+  child.kill = () => {};
+  return child;
+}
+
+function finishChild(child, payload, code = 0) {
+  child.stdout.emit('data', Buffer.from(JSON.stringify(payload) + '\n'));
+  child.emit('exit', code);
+}
+
+async function waitFor(check, message = '等待条件超时', timeoutMs = 1000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw Error(message);
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+}
+
+test('enqueueVideos downloads selected episodes sequentially', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-queue-'));
+  const spawns = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    const queued = service.enqueueVideos({
+      items: [
+        {url: 'https://example.com/a.mp4', title: 'P1'},
+        {url: 'https://example.com/b.mp4', title: 'P2'},
+      ],
+      preferRes: 1080,
+      preferKind: 'video',
+    });
+    assert.equal(queued.ids.length, 2);
+    assert.deepEqual(service.view().videoQueue.map(task => task.state), ['starting', 'queued']);
+    await waitFor(() => spawns.length === 1, '第一集未启动');
+    assert.equal(spawns[0].args.includes('--download'), true);
+    assert.equal(spawns[0].args[spawns[0].args.indexOf('--prefer-res') + 1], '1080');
+    assert.equal(spawns[0].args[spawns[0].args.indexOf('--ffmpeg-dir') + 1], 'C:\\runtime\\ffmpeg');
+
+    finishChild(spawns[0].child, {ok: true, options: [], download: {ok: true, filepath: 'a.mp4'}});
+    await waitFor(() => spawns.length === 2, '第二集未启动');
+    assert.equal(spawns[1].args[spawns[1].args.indexOf('--url') + 1], 'https://example.com/b.mp4');
+    finishChild(spawns[1].child, {ok: true, options: [], download: {ok: true, filepath: 'b.mp4'}});
+    await waitFor(() => service.view().videoQueue.every(task => task.state === 'done'), '队列未完成');
+    assert.deepEqual(service.view().videoQueue.map(task => task.title), ['P1', 'P2']);
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('queue cancel skips a queued episode and retry requeues it', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-queue-cancel-'));
+  const spawns = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    const queued = service.enqueueVideos({
+      items: [
+        {url: 'https://example.com/a.mp4', title: 'P1'},
+        {url: 'https://example.com/b.mp4', title: 'P2'},
+      ],
+      preferKind: 'audio',
+    });
+    await waitFor(() => spawns.length === 1, '第一集未启动');
+    const cancelled = service.cancel(queued.ids[1]);
+    assert.equal(cancelled.videoQueue[1].state, 'cancelled');
+    finishChild(spawns[0].child, {ok: true, options: [], download: {ok: true}});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(spawns.length, 1);
+    const retried = service.retryVideo(queued.ids[1]);
+    assert.ok(['queued', 'starting'].includes(retried.videoQueue[1].state));
+    await waitFor(() => spawns.length === 2, '重试任务未启动');
+    finishChild(spawns[1].child, {ok: true, options: [], download: {ok: true}});
+    await waitFor(() => service.view().videoQueue[1].state === 'done', '重试任务未完成');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('enqueueVideos rejects empty or invalid items without partial queue entries', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-queue-invalid-'));
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+    });
+    assert.throws(() => service.enqueueVideos({items: []}), /选择要下载的剧集/);
+    assert.throws(() => service.enqueueVideos({items: [{url: 'https://example.com/a'}, {url: 'file:///bad'}]}), /http\/https/);
+    assert.equal(service.view().videoQueue.length, 0);
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
   }

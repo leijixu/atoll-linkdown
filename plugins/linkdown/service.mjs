@@ -102,12 +102,16 @@ export function publicTask(task) {
     id: task.id,
     kind: task.kind,
     url: task.url,
+    title: task.title || '',
+    batchId: task.batchId || '',
     state: task.state,
     error: task.error,
     logs: task.logs.slice(-5),
     result: task.result,
     download: task.download === true,
     optionIndex: Number.isInteger(task.optionIndex) ? task.optionIndex : null,
+    preferRes: Number.isInteger(task.preferRes) ? task.preferRes : null,
+    preferKind: task.preferKind || '',
     ffmpeg: task.ffmpeg ? {...task.ffmpeg} : null,
     needsFfmpegByOption: Array.isArray(task.needsFfmpegByOption) ? [...task.needsFfmpegByOption] : null,
   };
@@ -151,6 +155,8 @@ export function buildVideoArgs({
   proxy = '',
   connections = 1,
   fragmentThreads = 1,
+  preferRes = null,
+  preferKind = '',
 }) {
   const args = [
     '--url',
@@ -167,6 +173,8 @@ export function buildVideoArgs({
   args.push('--connections', String(connections));
   args.push('--fragment-threads', String(fragmentThreads));
   if (proxy) args.push('--proxy', proxy);
+  if (preferKind === 'audio') args.push('--prefer-kind', 'audio');
+  else if (Number.isInteger(preferRes) && preferRes >= 0) args.push('--prefer-res', String(preferRes));
   if (ffmpegDir) args.push('--ffmpeg-dir', ffmpegDir);
   if (cookiesFromBrowser) args.push('--cookies-from-browser', cookiesFromBrowser);
   // 运行时就绪时 link-core 自行合并；明确标记需要合并却拿不到 ffmpeg 时让 link-core 明确拒绝，
@@ -363,6 +371,9 @@ export function createLinkdownService({
   let activeTask = null;
   let activeChild = null;
   let nextTask = 0;
+  let videoQueue = [];
+  let batchTaskIds = [];
+  let nextBatch = 0;
   let panInfo = null;
   let dialogPending = false;
   let dialogError = '';
@@ -600,6 +611,7 @@ export function createLinkdownService({
         error: settingsError,
       },
       task: publicTask(latestTask),
+      videoQueue: videoQueueView(),
       dialog: {pending: dialogPending, error: dialogError},
       runtime: {
         installing: availability ? availability.installing : false,
@@ -726,13 +738,15 @@ export function createLinkdownService({
     return {started: true};
   }
 
-  async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null}) {
-    if (activeTask?.state === 'running') throw Error('已有视频任务正在进行');
-    const target = validateUrl(url);
-    // 首次需要高质量合并/转码时才下载 runtime。判断依据优先级：
-    // 1) 页面传来的 needsFfmpeg（按解析结果算好）；2) 最近一次解析结果的对应选项。
-    // 解析本身从不需要 ffmpeg，所以解析任务永远跳过等待。
-    const required = needsFfmpeg === true || (download === true && selectionNeedsFfmpeg(lastParsed, optionIndex));
+  function taskIsActive(task) {
+    return !!task && (task.state === 'starting' || task.state === 'running');
+  }
+
+  function videoQueueView() {
+    return batchTaskIds.map(id => publicTask(tasks.get(id))).filter(Boolean);
+  }
+
+  async function resolveVideoRuntime(required) {
     let resolution = {state: 'skipped', reason: required ? 'runtime-unavailable' : 'not-needed', fallback: false};
     if (required && availability) {
       resolution = await availability.ensure({needed: true, waitMs: runtimeWaitMs});
@@ -747,36 +761,27 @@ export function createLinkdownService({
     const ffmpegDir = resolution.state === 'ready' && resolution.path
       ? resolution.path
       : await runtimeDirectory();
-    if (activeTask?.state === 'running') throw Error('已有视频任务正在进行');
-    const dir = settings.downloadDir;
-    fs.mkdirSync(dir, {recursive: true});
-    const id = ++nextTask;
-    const task = {
-      id,
-      kind: download ? 'video-download' : 'video-parse',
-      url: target,
-      state: 'running',
-      error: '',
-      logs: [],
-      result: null,
-      download,
-      optionIndex,
-      ffmpeg: {
-        required,
-        state: ffmpegDir ? 'ready' : 'absent',
-        fallback: required && !ffmpegDir,
-        reason: resolution.reason,
-        note: required && !ffmpegDir ? ffmpegFallbackNote(resolution, download) : '',
-      },
+    return {resolution, ffmpegDir};
+  }
+
+  function applyTaskRuntime(task, required, {resolution, ffmpegDir}) {
+    task.ffmpeg = {
+      required,
+      state: ffmpegDir ? 'ready' : 'absent',
+      fallback: required && !ffmpegDir,
+      reason: resolution.reason,
+      note: required && !ffmpegDir ? ffmpegFallbackNote(resolution, task.download) : '',
     };
     if (task.ffmpeg.fallback) task.logs.push(`[runtime] ${task.ffmpeg.note}`);
-    tasks.set(id, task);
-    latestTask = task;
-    activeTask = task;
+  }
+
+  function spawnVideoTask(task, {ffmpegDir, required}) {
+    const dir = settings.downloadDir;
+    fs.mkdirSync(dir, {recursive: true});
     const args = buildVideoArgs({
-      url: target,
-      download,
-      optionIndex,
+      url: task.url,
+      download: task.download,
+      optionIndex: task.optionIndex,
       dataRoot,
       outDir: dir,
       ffmpegDir,
@@ -786,16 +791,30 @@ export function createLinkdownService({
       proxy: settings.proxy,
       connections: settings.connections,
       fragmentThreads: settings.fragmentThreads,
+      preferRes: task.preferRes,
+      preferKind: task.preferKind,
       // 明确需要 ffmpeg 却拿不到目录时（含安装器没有下载能力），让 link-core 拒绝合并，
       // 而不是悄悄下成「视频一条 + 音频一条」两个文件。
       ffmpegRequired: required && !ffmpegDir,
     });
-    const child = spawnImpl(paths.linkCore, args, {
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {...process.env, PYTHONIOENCODING: 'utf-8', TEMP: tmp, TMP: tmp},
-    });
+    let child;
+    try {
+      child = spawnImpl(paths.linkCore, args, {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {...process.env, PYTHONIOENCODING: 'utf-8', TEMP: tmp, TMP: tmp},
+      });
+    } catch (error) {
+      task.state = 'error';
+      task.error = error.message || '视频核心启动失败';
+      activeChild = null;
+      if (activeTask === task) activeTask = null;
+      pumpVideoQueue();
+      return;
+    }
     activeChild = child;
+    activeTask = task;
+    task.state = 'running';
     let stdout = '';
     child.stdout.on('data', chunk => {
       stdout += chunk;
@@ -807,30 +826,164 @@ export function createLinkdownService({
       if (task.logs.length > 20) task.logs.shift();
     });
     child.on('error', error => {
+      if (task.state === 'cancelled' || activeChild !== child) return;
       task.state = 'error';
       task.error = error.message || '视频核心启动失败';
       activeChild = null;
-      activeTask = null;
+      if (activeTask === task) activeTask = null;
+      pumpVideoQueue();
     });
     child.on('exit', code => {
-      if (task.state === 'cancelled') return;
+      if (task.state === 'cancelled' || activeChild !== child) return;
       const row = parseJsonLine(stdout);
-      if (!download && row?.ok && Array.isArray(row.options)) {
+      if (!task.download && row?.ok && Array.isArray(row.options)) {
         // 解析完成后提前算出“选哪档要合并”，让页面在点下载前就知道会不会触发 runtime。
-        lastParsed = {url: target, options: row.options};
+        lastParsed = {url: task.url, options: row.options};
         task.needsFfmpegByOption = row.options.map(optionNeedsFfmpeg);
       }
-      if (row?.ok && (!download || row.download?.ok)) {
+      if (row?.ok && (!task.download || row.download?.ok)) {
         task.state = 'done';
         task.result = row;
       } else {
         task.state = 'error';
         task.error = row?.error || row?.download?.error || `视频核心退出 ${code}`;
-        if (task.ffmpeg.fallback) task.error = `${task.ffmpeg.note} ${task.error}`.trim();
+        if (task.ffmpeg?.fallback) task.error = `${task.ffmpeg.note} ${task.error}`.trim();
       }
       activeChild = null;
-      activeTask = null;
+      if (activeTask === task) activeTask = null;
+      pumpVideoQueue();
     });
+  }
+
+  async function startQueuedTask(task) {
+    const token = (task.runToken || 0) + 1;
+    task.runToken = token;
+    task.state = 'starting';
+    task.ffmpeg = {...task.ffmpeg, state: 'starting', reason: 'runtime'};
+    activeTask = task;
+    const required = task.preferKind !== 'audio';
+    let resolved;
+    try {
+      resolved = await resolveVideoRuntime(required);
+    } catch (error) {
+      if (task.runToken !== token) return;
+      if (task.state === 'cancelled') {
+        if (activeTask === task) activeTask = null;
+        pumpVideoQueue();
+        return;
+      }
+      task.state = 'error';
+      task.error = error.message || '视频合并组件准备失败';
+      if (activeTask === task) activeTask = null;
+      pumpVideoQueue();
+      return;
+    }
+    if (task.runToken !== token) return;
+    if (task.state !== 'starting') {
+      if (activeTask === task) activeTask = null;
+      pumpVideoQueue();
+      return;
+    }
+    applyTaskRuntime(task, required, resolved);
+    spawnVideoTask(task, {...resolved, required});
+  }
+
+  function pumpVideoQueue() {
+    if (taskIsActive(activeTask)) return;
+    while (videoQueue.length) {
+      const id = videoQueue.shift();
+      const task = tasks.get(id);
+      if (!task || task.state !== 'queued') continue;
+      void startQueuedTask(task);
+      return;
+    }
+  }
+
+  function enqueueVideos({items, preferRes = 0, preferKind = 'video'} = {}) {
+    if (!Array.isArray(items) || !items.length) throw Error('请选择要下载的剧集');
+    if (items.length > 200) throw Error('一次最多加入 200 集');
+    const kind = preferKind === 'audio' ? 'audio' : 'video';
+    const res = kind === 'audio' ? null : Number(preferRes);
+    if (kind === 'video' && (!Number.isInteger(res) || res < 0 || res > 4320)) throw Error('清晰度偏好无效');
+    const batchId = `batch-${++nextBatch}`;
+    const normalized = items.map(item => {
+      if (!item || typeof item !== 'object') throw Error('剧集数据无效');
+      return {
+        url: validateUrl(item.url),
+        title: String(item.title ?? '').trim().slice(0, 300),
+      };
+    });
+    const ids = [];
+    let firstTask = null;
+    for (const item of normalized) {
+      const id = ++nextTask;
+      const task = {
+        id,
+        kind: 'video-download',
+        url: item.url,
+        title: item.title || item.url,
+        batchId,
+        state: 'queued',
+        error: '',
+        logs: [],
+        result: null,
+        download: true,
+        optionIndex: null,
+        preferRes: res,
+        preferKind: kind,
+        ffmpeg: {required: kind !== 'audio', state: 'queued', fallback: false, reason: 'queued', note: ''},
+      };
+      tasks.set(id, task);
+      videoQueue.push(id);
+      batchTaskIds.push(id);
+      ids.push(id);
+      if (!firstTask) firstTask = task;
+    }
+    if (!taskIsActive(activeTask)) latestTask = firstTask;
+    pumpVideoQueue();
+    return {ids, task: publicTask(latestTask), videoQueue: videoQueueView()};
+  }
+
+  async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null}) {
+    if (taskIsActive(activeTask)) throw Error('已有视频任务正在进行');
+    const target = validateUrl(url);
+    // 首次需要高质量合并/转码时才下载 runtime。判断依据优先级：
+    // 1) 页面传来的 needsFfmpeg（按解析结果算好）；2) 最近一次解析结果的对应选项。
+    // 解析本身从不需要 ffmpeg，所以解析任务永远跳过等待。
+    const required = needsFfmpeg === true || (download === true && selectionNeedsFfmpeg(lastParsed, optionIndex));
+    const id = ++nextTask;
+    const task = {
+      id,
+      kind: download ? 'video-download' : 'video-parse',
+      url: target,
+      state: 'starting',
+      error: '',
+      logs: [],
+      result: null,
+      download,
+      optionIndex,
+      ffmpeg: {required, state: 'starting', fallback: false, reason: '', note: ''},
+    };
+    tasks.set(id, task);
+    latestTask = task;
+    activeTask = task;
+    let resolved;
+    try {
+      resolved = await resolveVideoRuntime(required);
+    } catch (error) {
+      task.state = 'error';
+      task.error = error.message || '视频核心准备失败';
+      if (activeTask === task) activeTask = null;
+      pumpVideoQueue();
+      throw error;
+    }
+    if (task.state === 'cancelled') {
+      if (activeTask === task) activeTask = null;
+      pumpVideoQueue();
+      return {id, ffmpeg: {...task.ffmpeg}};
+    }
+    applyTaskRuntime(task, required, resolved);
+    spawnVideoTask(task, {...resolved, required});
     return {id, ffmpeg: {...task.ffmpeg}};
   }
 
@@ -849,11 +1002,19 @@ export function createLinkdownService({
   function cancel(id) {
     const task = tasks.get(Number(id));
     if (!task) throw Error('未知任务');
-    if (task.state === 'running' && activeChild) {
+    if (task.state === 'queued') {
       task.state = 'cancelled';
-      activeChild.kill();
-      activeChild = null;
+      videoQueue = videoQueue.filter(item => item !== task.id);
+      return view();
+    }
+    if ((task.state === 'starting' || task.state === 'running') && activeTask === task) {
+      task.state = 'cancelled';
+      if (activeChild) {
+        activeChild.kill();
+        activeChild = null;
+      }
       activeTask = null;
+      pumpVideoQueue();
     }
     return view();
   }
@@ -861,12 +1022,34 @@ export function createLinkdownService({
   async function stop() {
     if (biliLoginChild) biliLoginChild.kill();
     cleanupBiliLogin();
+    for (const id of videoQueue) {
+      const task = tasks.get(id);
+      if (task) task.state = 'cancelled';
+    }
+    videoQueue = [];
     if (activeChild) {
       activeChild.kill();
       activeChild = null;
-      activeTask = null;
     }
+    if (activeTask) activeTask.state = 'cancelled';
+    activeTask = null;
     await pan.stop();
+  }
+
+  function retryVideo(id) {
+    const task = tasks.get(Number(id));
+    if (!task) throw Error('未知任务');
+    if (!['error', 'cancelled'].includes(task.state)) throw Error('当前任务不能重试');
+    if (task.kind !== 'video-download') throw Error('只能重试视频下载任务');
+    task.state = 'queued';
+    task.error = '';
+    task.logs = [];
+    task.result = null;
+    task.ffmpeg = {...task.ffmpeg, state: 'queued', fallback: false, reason: 'queued', note: ''};
+    if (!videoQueue.includes(task.id)) videoQueue.push(task.id);
+    if (!taskIsActive(activeTask)) latestTask = task;
+    pumpVideoQueue();
+    return view();
   }
 
   return {
@@ -888,6 +1071,8 @@ export function createLinkdownService({
     biliAccountStatus,
     logoutBili,
     startVideo,
+    enqueueVideos,
+    retryVideo,
     cancel,
     needsFfmpeg: option => optionNeedsFfmpeg(option),
     runtimeEnsure: (options = {}) => (availability ? availability.ensure(options) : Promise.resolve({state: 'skipped', reason: 'runtime-unavailable', fallback: true})),

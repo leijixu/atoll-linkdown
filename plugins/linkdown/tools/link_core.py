@@ -23,6 +23,8 @@ def parse_args():
     parser.add_argument("--connections", type=int, default=1)
     parser.add_argument("--fragment-threads", type=int, default=1)
     parser.add_argument("--proxy", default="")
+    parser.add_argument("--prefer-res", type=int, default=-1)
+    parser.add_argument("--prefer-kind", choices=("video", "audio"), default="")
     parser.add_argument("--bili-login", action="store_true", help="B 站扫码登录并保存 Cookie")
     parser.add_argument("--bili-status", action="store_true", help="查询 B 站登录状态")
     parser.add_argument("--bili-logout", action="store_true", help="退出 B 站登录并删除本地 Cookie")
@@ -132,6 +134,33 @@ def option_needs_ffmpeg(option):
     return len(streams) > 1
 
 
+def choose_download_option(options, option_index=-1, prefer_res=-1, prefer_kind=""):
+    if option_index >= 0:
+        if option_index >= len(options):
+            raise ValueError("清晰度索引超出范围")
+        return options[option_index]
+    if prefer_kind == "audio":
+        audios = [row for row in options if row.kind == "audio"]
+        if not audios:
+            raise ValueError("这个视频没有可下载的音频")
+        plain = [row for row in audios if not getattr(row, "convert", "")]
+        return max(plain or audios, key=lambda row: row.size or 0)
+    videos = [row for row in options if row.kind == "video"]
+    if prefer_res >= 0:
+        if not videos:
+            raise ValueError("这个视频没有可下载的视频")
+        if prefer_res == 0:
+            return max(videos, key=lambda row: (row.res or 0, row.size or 0))
+        exact = [row for row in videos if (row.res or 0) == prefer_res]
+        if exact:
+            return max(exact, key=lambda row: row.size or 0)
+        lower = [row for row in videos if (row.res or 0) <= prefer_res]
+        if lower:
+            return max(lower, key=lambda row: (row.res or 0, row.size or 0))
+        return min(videos, key=lambda row: (row.res or 99999, row.size or 0))
+    return min(videos, key=lambda row: (row.res or 99999, row.size or 0)) if videos else options[-1]
+
+
 def resolve_ffmpeg_dir(value):
     if not value:
         return None
@@ -228,6 +257,7 @@ def main():
 
     def ok(url, video):
         box["video"] = video
+        box["collection"] = getattr(video, "collection", None)
         done.set()
 
     def error(url, message, raw):
@@ -239,7 +269,7 @@ def main():
         done.set()
 
     worker = core.Parser(lambda: settings, log, workers=1)
-    worker.submit(args.url, ok, error, expand, probe=False)
+    worker.submit(args.url, ok, error, expand, probe=True)
     if not done.wait(args.max_seconds):
         print(json.dumps({"ok": False, "error": "parse timeout"}, ensure_ascii=False))
         os._exit(1)
@@ -275,16 +305,23 @@ def main():
             for option in video.options
         ],
     }
+    collection = box.get("collection")
+    if isinstance(collection, dict) and isinstance(collection.get("entries"), list) and len(collection["entries"]) > 1:
+        result["collection"] = collection
 
     if args.download:
-        if args.option_index >= 0:
-            if args.option_index >= len(video.options):
-                print(json.dumps({"ok": False, "error": "清晰度索引超出范围"}, ensure_ascii=False))
-                os._exit(1)
-            option = video.options[args.option_index]
-        else:
-            videos = [row for row in video.options if row.kind == "video"]
-            option = min(videos, key=lambda row: (row.res or 99999, row.size or 0)) if videos else video.options[-1]
+        try:
+            option = choose_download_option(
+                video.options,
+                option_index=args.option_index,
+                prefer_res=args.prefer_res,
+                prefer_kind=args.prefer_kind,
+            )
+        except ValueError as error:
+            result["download"] = {"ok": False, "error": str(error)}
+            print(json.dumps(result, ensure_ascii=False))
+            sys.stdout.flush()
+            os._exit(1)
         if args.no_ffmpeg and not ffmpeg_dir and option_needs_ffmpeg(option):
             result["download"] = {
                 "ok": False,

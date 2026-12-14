@@ -49,6 +49,26 @@
         <p id="error" class="error" role="alert"></p>
       </section>
 
+      <section id="collection-card" class="card hidden">
+        <h2 id="collection-heading">选集</h2>
+        <p id="collection-title" class="muted"></p>
+        <div class="collection-toolbar">
+          <button id="collection-all">全选</button>
+          <button id="collection-none">清空</button>
+          <label class="label" for="batch-quality">清晰度</label>
+          <select id="batch-quality">
+            <option value="best">最高可用</option>
+            <option value="1080">1080P（不可用自动降低）</option>
+            <option value="720">720P</option>
+            <option value="480">480P</option>
+            <option value="audio">仅音频</option>
+          </select>
+          <button id="collection-download" class="primary">下载选中集</button>
+        </div>
+        <p id="collection-status" class="muted"></p>
+        <div id="collection-entries" class="entries collection-entries"></div>
+      </section>
+
       <section id="detect-card" class="card hidden">
         <h2>识别结果</h2>
         <div id="detect-result"></div>
@@ -72,6 +92,11 @@
       <section id="task-card" class="card hidden">
         <h2>当前任务</h2>
         <div id="task"></div>
+      </section>
+
+      <section id="queue-card" class="card hidden">
+        <h2>下载队列 <span id="queue-count" class="muted"></span></h2>
+        <div id="queue-entries" class="entries"></div>
       </section>
 
       <section id="pan-card" class="card hidden">

@@ -100,5 +100,44 @@ class ProxyTests(unittest.TestCase):
             LINK_CORE.normalize_proxy("http://127.0.0.1/\x00foo")
 
 
+class DownloadOptionTests(unittest.TestCase):
+    class Option:
+        def __init__(self, kind, res=0, size=0, convert=""):
+            self.kind = kind
+            self.res = res
+            self.size = size
+            self.convert = convert
+
+    def setUp(self):
+        self.options = [
+            self.Option("video", 2160, 100),
+            self.Option("video", 1080, 80),
+            self.Option("video", 1080, 60),
+            self.Option("video", 720, 40),
+            self.Option("video", 360, 10),
+            self.Option("audio", 0, 5),
+            self.Option("audio", 0, 5, "mp3"),
+        ]
+
+    def test_best_video_prefers_highest_resolution(self):
+        option = LINK_CORE.choose_download_option(self.options, prefer_res=0, prefer_kind="video")
+        self.assertEqual(option.res, 2160)
+
+    def test_resolution_cap_falls_back_to_lower_available(self):
+        option = LINK_CORE.choose_download_option(self.options, prefer_res=1440, prefer_kind="video")
+        self.assertEqual(option.res, 1080)
+        self.assertEqual(option.size, 80)
+
+    def test_exact_resolution_picks_largest_size(self):
+        option = LINK_CORE.choose_download_option(self.options, prefer_res=1080, prefer_kind="video")
+        self.assertEqual(option.res, 1080)
+        self.assertEqual(option.size, 80)
+
+    def test_audio_prefers_non_converted_stream(self):
+        option = LINK_CORE.choose_download_option(self.options, prefer_kind="audio")
+        self.assertEqual(option.kind, "audio")
+        self.assertEqual(option.convert, "")
+
+
 if __name__ == "__main__":
     unittest.main()

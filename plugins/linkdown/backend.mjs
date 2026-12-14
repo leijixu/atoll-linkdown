@@ -55,6 +55,8 @@ createPlugin({
         download: params.download === true,
         optionIndex: Number.isInteger(params.optionIndex) ? params.optionIndex : null,
       }),
+    'linkdown.enqueueVideos': params => service.enqueueVideos(params ?? {}),
+    'linkdown.retryVideo': params => service.retryVideo(params.id),
     'linkdown.cancel': params => service.cancel(params.id),
   },
 });

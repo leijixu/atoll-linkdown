@@ -35,6 +35,19 @@ button:disabled { opacity: .5; cursor: default; }
 .entry small, .option small { margin-left: auto; flex: none; color: var(--dock-muted, #a1a1a6); }
 .option .hint { margin-left: auto; flex: none; font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, #e0a020 18%, transparent); color: #e0a020; }
 .option .hint + small { margin-left: 6px; }
+.collection-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.collection-toolbar .label { margin: 0; }
+.collection-toolbar select { width: auto; min-width: 150px; }
+.collection-toolbar button { margin: 0; }
+.collection-entries { max-height: 260px; overflow: auto; }
+.entry.current { box-shadow: inset 2px 0 0 var(--dock-accent, #2d6cdf); }
+.queue-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
+.queue-entry .queue-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-entry .queue-meta { color: var(--dock-muted, #a1a1a6); font-size: 12px; }
+.queue-entry .progress { grid-column: 1 / -1; margin: 2px 0 0; }
+.queue-entry .queue-actions { display: flex; gap: 6px; }
+.queue-entry .queue-actions button { margin: 0; padding: 4px 10px; }
+.queue-entry .error { grid-column: 1 / -1; margin: 0; }
 #video-login-hint { color: #e0a020; margin: 4px 0 0; }
 #bili-qr-wrap {
   display: flex;
