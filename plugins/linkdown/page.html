@@ -34,14 +34,22 @@
     </section>
 
     <section class="card">
-      <h2>B 站扫码登录</h2>
-      <p class="muted">用 B 站 App 扫码登录；Cookie 只保存在本机插件数据目录，用于解析会员番剧。登录后不需要再从浏览器读 Cookie。</p>
-      <div class="row">
-        <button id="bili-login" class="primary">扫码登录</button>
-        <button id="bili-logout" class="hidden">退出登录</button>
+      <div class="bili-head">
+        <div>
+          <h2>B 站登录</h2>
+          <p id="bili-status-text" class="muted">未登录</p>
+          <p class="muted">扫码登录后可解析会员番剧；Cookie 只保存在本机，不会上传。</p>
+        </div>
+        <div class="row tight">
+          <button id="bili-login" class="primary">扫码登录</button>
+          <button id="bili-logout" class="hidden">退出登录</button>
+        </div>
       </div>
-      <p id="bili-status-text" class="muted">未登录</p>
-      <img id="bili-qr" class="hidden" alt="B 站登录二维码">
+      <div id="bili-qr-wrap" class="hidden">
+        <p id="bili-qr-hint" class="muted">请用 B 站 App 扫码</p>
+        <img id="bili-qr" alt="B 站登录二维码">
+        <button id="bili-qr-cancel">关闭二维码</button>
+      </div>
       <p id="bili-error" class="error" role="alert"></p>
     </section>
 
@@ -49,17 +57,19 @@
       <h2>高级：从浏览器读取 Cookie</h2>
       <p class="muted">从本机浏览器读取 B 站 Cookie，仅用于解析/下载需要登录的视频，不会上传。浏览器需已登录 B 站；会员番剧还需要账号有 VIP。新版 Chrome/Edge 读不出来时，请先关闭浏览器再试。</p>
       <label class="label" for="cookie-browser">浏览器</label>
-      <select id="cookie-browser">
-        <option value="">不使用</option>
-        <option value="edge">Edge</option>
-        <option value="chrome">Chrome</option>
-        <option value="firefox">Firefox</option>
-        <option value="brave">Brave</option>
-        <option value="opera">Opera</option>
-        <option value="vivaldi">Vivaldi</option>
-        <option value="chromium">Chromium</option>
-      </select>
-      <button id="cookie-save">保存</button>
+      <div class="row cookie-row">
+        <select id="cookie-browser">
+          <option value="">不使用</option>
+          <option value="edge">Edge</option>
+          <option value="chrome">Chrome</option>
+          <option value="firefox">Firefox</option>
+          <option value="brave">Brave</option>
+          <option value="opera">Opera</option>
+          <option value="vivaldi">Vivaldi</option>
+          <option value="chromium">Chromium</option>
+        </select>
+        <button id="cookie-save">保存</button>
+      </div>
       <p id="cookie-status" class="muted"></p>
     </section>
 
@@ -90,6 +100,7 @@
     <section id="video-card" class="card hidden">
       <h2>视频清晰度</h2>
       <p id="video-title" class="muted"></p>
+      <p id="video-login-hint" class="muted hidden"></p>
       <div id="video-options" class="options"></div>
       <button id="video-download" class="primary">下载选中清晰度</button>
     </section>

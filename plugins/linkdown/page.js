@@ -91,7 +91,9 @@ function renderBili() {
   const login = bili.login || {state: 'idle'};
   const account = bili.account || login.account || null;
   const running = login.state === 'running' || login.state === 'starting';
+  const wrap = $('bili-qr-wrap');
   const qr = $('bili-qr');
+  wrap.classList.toggle('hidden', !running);
   if (running && login.png) {
     qr.src = `data:image/png;base64,${login.png}`;
     qr.classList.remove('hidden');
@@ -99,8 +101,13 @@ function renderBili() {
     qr.classList.add('hidden');
     qr.removeAttribute('src');
   }
+  if (running) {
+    $('bili-qr-hint').textContent = !login.png
+      ? '正在生成二维码…'
+      : login.status === 'scanned' ? '已扫码，请在手机上确认' : '请用 B 站 App 扫码';
+  }
   let text = '未登录';
-  if (running) text = login.status === 'scanned' ? '已扫码，请在手机上确认' : '请用 B 站 App 扫码';
+  if (running) text = '扫码登录中…';
   else if (login.state === 'success' || bili.loggedIn) {
     text = account
       ? `已登录：${account.name || 'B 站账号'}${account.vip ? `（${account.vip_label || '大会员'}）` : ''}`
@@ -108,8 +115,9 @@ function renderBili() {
   } else if (login.state === 'error') text = login.error || login.message || '登录失败';
   $('bili-status-text').textContent = text;
   $('bili-error').textContent = login.state === 'error' ? (login.error || login.message || '') : '';
-  $('bili-login').textContent = running ? '重新扫码' : '扫码登录';
-  $('bili-logout').classList.toggle('hidden', !(bili.loggedIn || login.state === 'success'));
+  $('bili-login').classList.toggle('hidden', running);
+  $('bili-login').textContent = bili.loggedIn ? '重新扫码' : '扫码登录';
+  $('bili-logout').classList.toggle('hidden', running || !(bili.loggedIn || login.state === 'success'));
 }
 
 async function call(method, params = {}) {
@@ -158,6 +166,15 @@ function render() {
     const needs = state.task?.needsFfmpegByOption || [];
     const runtimeReady = state.runtime?.state === 'ready';
     $('video-title').textContent = state.video.result.title || '';
+    const locked = String(state.video.result.locked || '').trim();
+    const loginHint = $('video-login-hint');
+    if (locked && !state.bili?.loggedIn) {
+      loginHint.textContent = `该视频的部分清晰度需要 B 站登录（${locked}）；扫码登录后重新解析。`;
+      loginHint.classList.remove('hidden');
+    } else {
+      loginHint.textContent = '';
+      loginHint.classList.add('hidden');
+    }
     $('video-options').innerHTML = (state.video.result.options || []).map((option, index) => {
       const need = option.needsFfmpeg === true || needs[index] === true;
       return `<label class="option"><input type="radio" name="quality" value="${index}" data-needs="${need ? 1 : 0}" ${index === 0 ? 'checked' : ''}><span>${esc(option.label)}</span><small>${bytes(option.size)}</small>${need && !runtimeReady ? '<em class="hint">首次需下载合并组件</em>' : ''}</label>`;
@@ -228,7 +245,7 @@ async function loadBiliStatus() {
     state.bili.account = status.account || null;
     state.bili.loggedIn = status.loggedIn === true;
     state.bili.checked = true;
-    renderBili();
+    render();
   } catch {
     state.bili.checked = true;
   } finally {
@@ -383,6 +400,15 @@ $('bili-logout').onclick = async () => {
     state.bili.login = await call('linkdown.biliLogout');
     state.bili.account = null;
     state.bili.loggedIn = false;
+    renderBili();
+  } catch (reason) {
+    error(reason.message);
+  }
+};
+$('bili-qr-cancel').onclick = async () => {
+  error('');
+  try {
+    state.bili.login = await call('linkdown.biliLoginCancel');
     renderBili();
   } catch (reason) {
     error(reason.message);

@@ -19,6 +19,10 @@ button { margin: 8px 8px 0 0; padding: 7px 12px; border: 1px solid var(--dock-li
 button.primary { background: var(--dock-accent, #2d6cdf); border-color: var(--dock-accent, #2d6cdf); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.row.tight { flex-wrap: nowrap; gap: 8px; }
+.bili-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.bili-head h2 { margin-bottom: 4px; }
+.bili-head .muted { margin: 2px 0 0; }
 .path { margin-top: 8px; color: var(--dock-muted, #a1a1a6); font-size: 12px; word-break: break-all; }
 .error { min-height: 1.4em; margin: 8px 0 0; color: #c2413a; font-size: 12px; }
 .hidden { display: none; }
@@ -28,6 +32,14 @@ button:disabled { opacity: .5; cursor: default; }
 .entry small, .option small { margin-left: auto; flex: none; color: var(--dock-muted, #a1a1a6); }
 .option .hint { margin-left: auto; flex: none; font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, #e0a020 18%, transparent); color: #e0a020; }
 .option .hint + small { margin-left: 6px; }
+#video-login-hint { color: #e0a020; margin: 4px 0 0; }
+#bili-qr-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+}
 #bili-qr {
   display: block;
   width: 180px;
@@ -37,6 +49,15 @@ button:disabled { opacity: .5; cursor: default; }
   border-radius: 12px;
   background: #fff;
 }
+#bili-qr-cancel { margin: 0; }
+.cookie-row { flex-wrap: nowrap; gap: 8px; }
+.cookie-row select {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  margin: 0;
+}
+.cookie-row button { flex: none; margin: 0; }
 .option input[type="radio"] {
   appearance: none;
   -webkit-appearance: none;
