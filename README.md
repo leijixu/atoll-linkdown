@@ -1,6 +1,6 @@
 # Atoll Linkdown
 
-第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.2.0` npm 候选包，不是 Atoll 官方插件。
+第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.2.7` npm 包，不是 Atoll 官方插件。
 
 ## 上游与归属
 
@@ -24,12 +24,13 @@
 - `0.2.3`：修正为第三方页要求的裸插件树（`package/plugin.json` + `README.md` + 资源，`package.json` 也列入 `plugin.json.files`）。发布 tarball `36,697,943 B`，SHA-256 `59fe11f3c3bb5853f11d1a9ab7e1c0c34b3c7270d5f04aef66d3da4cb22f85a3`，npmjs `latest`。Atoll 3.0.1 隔离实机已完成安装、启动和 Mega 文件下载（`68,680,131 B`，100%）。
 - `0.2.4`：修复清晰度单选框对齐，并新增“从浏览器读取 Cookie”选项（Edge/Chrome/Firefox 等），用于 B 站等需要登录的视频。发布 tarball `36,702,633 B`，SHA-256 `b29d10bd5fa3b58ff294c068a8b449d0b61c1a4165653171f0e2cd89cb3d2115`，npmjs `latest`。普通 B 站视频可列 1080P，YouTube 可列 2160P；B 站会员番剧仍需可读取的登录 Cookie 且账号有 VIP。
 - `0.2.5`：新增 B 站扫码登录（App 扫码，Cookie 加密存插件数据目录，解析自动使用），不再依赖浏览器 Cookie 数据库。发布 tarball `36,890,211 B`，SHA-256 `3cd18ef1a3629546e85f3337a49f5ddedb721241dc7b69afe3560ed789e90646`，npmjs `latest`。大会员账号实测解析出 HDR/4K/1080P 高码率，并成功下载 1080P 高清 `264,836,508 B`。
-- `0.2.6`：界面修正——B 站二维码默认隐藏，点“扫码登录”才展开；高级 Cookie 的浏览器选择与保存按钮同排；未登录时对 `locked` 清晰度给出提示。发布 tarball `36,890,495 B`，SHA-256 `595a427151506ba4e478f84ca3b9aeb45ec91d5f635a87a3bff7371dd3c36d90`。
+- `0.2.6`：界面修正——B 站二维码默认隐藏，点“扫码登录”才展开；高级 Cookie 的浏览器选择与保存按钮同排；未登录时对 `locked` 清晰度给出提示。发布 tarball `36,890,495 B`，SHA-256 `595a427151506ba4e478f84ca3b9aeb45ec91d5f635a87a3bff7371dd3c36d90`。其中二维码显隐和 Cookie 同行样式被宿主 CSS 优先级覆盖，实际未生效，由 `0.2.7` 修复。
+- `0.2.7`：修复 `0.2.6` 的 CSS 优先级回归——`.hidden` 现在强制隐藏二维码容器，二维码只在点击「扫码登录」后展开；Cookie 选择框改用唯一 `#cookie-controls` flex 容器，不再依赖通用 `.row`，与「保存」按钮保持同一行。发布 tarball `36,895,269 B`，SHA-256 `b220be4b0e61ec008418c3b446f333bb4e1c88c9838e10c5c61fbe245858eace`。
 - npm 候选包不包含 ffmpeg，只用于验证分发和安装链路。需要音视频合并、剪辑或转码的视频下载仍依赖后续的首装 runtime；方案见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
 隔离宿主验收使用 [`docs/testing/atoll-thirdparty-npm.md`](docs/testing/atoll-thirdparty-npm.md)，不要对真实 `.atoll` home 手工改配置。第三方插件没有官方 catalog 的自动更新保证。
 
-验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md) 和 [`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)。
+验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md) 和 [`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)。
 
 ffmpeg runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 查询、`linkdown.runtimeInstall` 后台安装任务和 `link-core --ffmpeg-dir` 已经实现。插件页会显示 runtime 状态、体积、下载进度和错误重试；不会在解析、Mega 或启动时自动下载。公共 runtime 资产和完整对应源码已在 `v0.2.1` 发布并完成公网下载验收。当前实现与测试入口见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 

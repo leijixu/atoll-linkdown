@@ -181,3 +181,18 @@
 - 视频解析结果含 `locked` 且未登录 B 站时，显示部分清晰度需要登录的提示。
 - 扫码登录 Cookie 与 0.2.5 共用，升级后无需重新扫码。
 - npm 0.2.6 tarball：`36,890,495 B`，SHA-256 `595a427151506ba4e478f84ca3b9aeb45ec91d5f635a87a3bff7371dd3c36d90`。
+
+0.2.6 的二维码隐藏和 Cookie 同行在真实 Atoll 页面中被宿主样式覆盖：`#bili-qr-wrap` 的
+`display:flex` 压过 `.hidden`，通用 `.row` 也未能稳定保持横向排列。该版本保留，不再作为推荐版本。
+
+## 11. 0.2.7 CSS 优先级修复
+
+- `.hidden` 改为 `display:none !important`，覆盖二维码容器和图片的 ID 显示规则；二维码默认不占位，
+  点击「扫码登录」后才展开。
+- Cookie 行改为唯一 `#cookie-controls` flex 容器；`select` 使用 `flex:1 1 auto`，按钮
+  `flex:0 0 auto`，不再依赖通用 `.row`。
+- 静态渲染验证：初始态二维码区域不可见；扫码态二维码与「关闭二维码」正常；Cookie 选择框和
+  「保存」按钮同一行。
+- Node 33/33、Python 14/14；`verify-release --npm-dist`、tarball 安装结构断言和
+  `npm publish --dry-run` 均通过。
+- npm 0.2.7 tarball：`36,895,269 B`，SHA-256 `b220be4b0e61ec008418c3b446f333bb4e1c88c9838e10c5c61fbe245858eace`。

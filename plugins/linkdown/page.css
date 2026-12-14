@@ -25,7 +25,7 @@ button:disabled { opacity: .5; cursor: default; }
 .bili-head .muted { margin: 2px 0 0; }
 .path { margin-top: 8px; color: var(--dock-muted, #a1a1a6); font-size: 12px; word-break: break-all; }
 .error { min-height: 1.4em; margin: 8px 0 0; color: #c2413a; font-size: 12px; }
-.hidden { display: none; }
+.hidden { display: none !important; }
 .entries, .options { display: grid; gap: 6px; }
 .entry, .option { display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 8px; border-radius: 8px; background: color-mix(in srgb, var(--dock-text, #f5f5f7) 6%, transparent); }
 .entry span, .option span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -50,14 +50,23 @@ button:disabled { opacity: .5; cursor: default; }
   background: #fff;
 }
 #bili-qr-cancel { margin: 0; }
-.cookie-row { flex-wrap: nowrap; gap: 8px; }
-.cookie-row select {
-  flex: 1;
+#cookie-controls {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#cookie-controls select {
+  flex: 1 1 auto;
   width: auto;
   min-width: 0;
   margin: 0;
 }
-.cookie-row button { flex: none; margin: 0; }
+#cookie-controls button {
+  flex: 0 0 auto;
+  margin: 0;
+}
 .option input[type="radio"] {
   appearance: none;
   -webkit-appearance: none;
