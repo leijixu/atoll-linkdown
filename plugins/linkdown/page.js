@@ -80,7 +80,7 @@ function renderRuntime() {
 function renderBili() {
   const bili = state.bili || {};
   const account = bili.account || null;
-  $('bili-status-text').textContent = bili.loggedIn
+  $('bili-main-status').textContent = bili.loggedIn
     ? account
       ? `已登录：${account.name || 'B 站账号'}${account.vip ? `（${account.vip_label || '大会员'}）` : ''}`
       : '已登录'
@@ -329,8 +329,8 @@ $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
 const openSettings = async () => {
   try {
-    if (!window.Atoll?.dock?.openPage) throw Error('当前 Atoll 版本不支持设置页');
-    await window.Atoll.dock.openPage('settings');
+    if (!window.LinkdownSettings?.open) throw Error('设置页尚未加载');
+    window.LinkdownSettings.open();
   } catch (reason) {
     error(reason.message);
   }
@@ -359,5 +359,10 @@ $('detect-result').onclick = event => {
     if (url) startVideo(url, false);
   }
 };
+
+window.addEventListener('linkdown:settings-changed', () => {
+  state.bili.checked = false;
+  refresh().then(() => poll()).catch(reason => error(reason.message));
+});
 
 refresh().then(() => poll()).catch(reason => error(reason.message));

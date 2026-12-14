@@ -5,7 +5,7 @@ Atoll 插件适配层，调用两个本机 sidecar。首版只接入“视频 + 
 - `service/pan-engine.exe`：网盘分享引擎。当前适配层只验收了 Mega 公开分享；百度/夸克/123 未完成真实样本验收。该上游引擎还包含磁力、Telegram 等实现，但当前插件没有接入对应页面或命令。
 - `service/link-core.exe`：上游视频解析/下载核心的无头构建。
 - `service/ffmpeg/`（可选）：完整包可随附 gpl-shared 构建的 `ffmpeg.exe`、`ffprobe.exe` 和运行库；`0.2.0` npm 候选包不分发该目录，后续改为首次按 SHA-256 下载到插件数据目录。`ffmpeg-runtime.mjs` 提供安装器和校验逻辑，backend 提供 `linkdown.runtimeStatus` / `linkdown.runtimeInstall`，页面显示状态和进度，link-core 接受 `--ffmpeg-dir`。
-- 设置页：`settings.html` / `settings.js`，与主页面共用 `page.css`；通用、B 站和高级设置通过 backend 持久化到插件数据目录。
+- 设置视图：内嵌在 `page.html`，由 `settings.js` 控制显隐；通用、B 站和高级设置通过 backend 持久化到插件数据目录。
 
 ## 首版范围
 

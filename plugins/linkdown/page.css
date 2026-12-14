@@ -1,6 +1,7 @@
 * { box-sizing: border-box; }
 body { color: var(--dock-text, #f5f5f7); }
 .page { display: grid; gap: 12px; padding: 16px; }
+.view { display: grid; gap: 12px; }
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .head-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .head-actions button { margin: 0; }

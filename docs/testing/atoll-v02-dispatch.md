@@ -209,3 +209,15 @@
   `npm publish --dry-run` 均通过。
 - 解析冒烟：`BV1GJ411x7h7` 使用新参数正常返回清晰度列表。
 - npm 0.2.8 tarball：`36,898,070 B`，SHA-256 `287da88214533c7312fb19fcc42de6641c5bbcbace15f09766a2aa059ceefc02`。
+
+## 13. 0.2.9 设置页改回页内视图
+
+- `0.2.8` 把设置注册成独立顶层页，Atoll 顶部出现「链接下载 / 设置」两个标签；「返回」只是切回主标签，
+  不会关闭设置页。该交互不符合预期。
+- `0.2.9` 只保留 `main` 顶层页；设置 DOM 内嵌到 `page.html`，`settings.js` 控制 `main-view` /
+  `settings-view` 显隐。
+- 页头「设置」与 B 站卡片「打开设置」进入页内设置；「返回」关闭设置并刷新主页面。
+- 无头浏览器验证：初始 `main:true settings:false`；点击设置后 `main:false settings:true`；点击返回后
+  `main:true settings:false`。
+- Node 35/35、Python 16/16；`verify-release --npm-dist`、tarball 安装断言和 `npm publish --dry-run` 通过。
+- npm 0.2.9 tarball：`36,898,183 B`，SHA-256 `a5a6f2b60835900279a430d17888e455b143a705e54763860637b946452c54c7`。
