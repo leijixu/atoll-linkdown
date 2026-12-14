@@ -16,6 +16,13 @@ def parse_args():
     parser.add_argument("--ffmpeg-dir", default="")
     parser.add_argument("--cookies-from-browser", default="",
                         help="从本机浏览器读取 cookies：edge/chrome/firefox/brave/opera/vivaldi/chromium")
+    parser.add_argument("--filename-template", default="title_quality",
+                        choices=("title_quality", "title", "title_id", "uploader_title"))
+    parser.add_argument("--codec-preference", default="compat",
+                        choices=("compat", "quality", "best"))
+    parser.add_argument("--connections", type=int, default=1)
+    parser.add_argument("--fragment-threads", type=int, default=1)
+    parser.add_argument("--proxy", default="")
     parser.add_argument("--bili-login", action="store_true", help="B 站扫码登录并保存 Cookie")
     parser.add_argument("--bili-status", action="store_true", help="查询 B 站登录状态")
     parser.add_argument("--bili-logout", action="store_true", help="退出 B 站登录并删除本地 Cookie")
@@ -26,6 +33,7 @@ def parse_args():
 
 
 BROWSER_COOKIE_SOURCES = {"firefox", "edge", "chrome", "brave", "opera", "vivaldi", "chromium"}
+PROXY_SCHEMES = ("http://", "https://", "socks5://", "socks5h://")
 
 
 def normalize_cookie_browser(value):
@@ -35,6 +43,17 @@ def normalize_cookie_browser(value):
     if name not in BROWSER_COOKIE_SOURCES:
         raise ValueError("不支持的浏览器 Cookie 来源")
     return name
+
+
+def normalize_proxy(value):
+    proxy = str(value or "").strip()
+    if not proxy:
+        return ""
+    if len(proxy) > 500 or any(ord(ch) < 32 or ord(ch) == 127 for ch in proxy):
+        raise ValueError("代理地址无效")
+    if not proxy.lower().startswith(PROXY_SCHEMES):
+        raise ValueError("代理只支持 http/https/socks5/socks5h")
+    return proxy
 
 
 def bili_status():
@@ -173,9 +192,13 @@ def main():
 
     settings = Settings.load()
     settings.max_concurrent = 1
-    settings.fragment_threads = 1
-    settings.connections = 1
-    settings.proxy = ""
+    settings.connections = min(max(args.connections, 1), 32)
+    settings.fragment_threads = min(max(args.fragment_threads, 1), 16)
+    try:
+        settings.proxy = normalize_proxy(args.proxy)
+    except ValueError as error:
+        print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False))
+        sys.exit(2)
     try:
         cookie_browser = normalize_cookie_browser(args.cookies_from_browser)
     except ValueError as error:
@@ -192,7 +215,8 @@ def main():
     settings.burn_danmaku = False
     settings.save_subs = False
     settings.subfolder = "none"
-    settings.filename_template = "title_quality"
+    settings.filename_template = args.filename_template
+    settings.codec_preference = args.codec_preference
     settings.download_dir = args.out or os.path.join(args.data_dir, "downloads")
 
     def log(level, message):

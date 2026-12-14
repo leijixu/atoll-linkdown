@@ -87,5 +87,18 @@ class CookieBrowserTests(unittest.TestCase):
             LINK_CORE.normalize_cookie_browser("netscape")
 
 
+class ProxyTests(unittest.TestCase):
+    def test_supported_proxy_is_trimmed(self):
+        self.assertEqual(LINK_CORE.normalize_proxy(" http://127.0.0.1:7890 "), "http://127.0.0.1:7890")
+        self.assertEqual(LINK_CORE.normalize_proxy("socks5://127.0.0.1:1080"), "socks5://127.0.0.1:1080")
+        self.assertEqual(LINK_CORE.normalize_proxy(""), "")
+
+    def test_unsupported_or_control_character_proxy_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "代理只支持"):
+            LINK_CORE.normalize_proxy("ftp://127.0.0.1")
+        with self.assertRaisesRegex(ValueError, "代理地址无效"):
+            LINK_CORE.normalize_proxy("http://127.0.0.1/\x00foo")
+
+
 if __name__ == "__main__":
     unittest.main()

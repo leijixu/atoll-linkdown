@@ -10,6 +10,7 @@ import {
   defaultDownloadDir,
   parseJsonLine,
   publicTask,
+  validateSettingsPatch,
   validateUrl,
 } from './service.mjs';
 
@@ -24,6 +25,53 @@ test('视频链接只接受 http/https，并拒绝控制字符和超长值', () 
 
 test('默认下载目录在用户下载目录下', () => {
   assert.match(defaultDownloadDir(), /Downloads[\\/]链接下载器$/);
+});
+
+test('设置只接受已知字段和合法范围', () => {
+  assert.deepEqual(validateSettingsPatch({filenameTemplate: 'title', codecPreference: 'best', connections: 4, fragmentThreads: 2}), {
+    filenameTemplate: 'title',
+    codecPreference: 'best',
+    connections: 4,
+    fragmentThreads: 2,
+  });
+  assert.throws(() => validateSettingsPatch({unknown: true}), /未知设置项/);
+  assert.throws(() => validateSettingsPatch({filenameTemplate: 'bad'}), /文件名格式/);
+  assert.throws(() => validateSettingsPatch({codecPreference: 'bad'}), /编码偏好/);
+  assert.throws(() => validateSettingsPatch({proxy: 'ftp://example.com'}), /代理只支持/);
+  assert.throws(() => validateSettingsPatch({connections: 0}), /连接数/);
+  assert.throws(() => validateSettingsPatch({fragmentThreads: 17}), /线程数/);
+});
+
+test('设置保存后可从 view 读取并持久化', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-settings-'));
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+    });
+    const downloadDir = path.join(data, 'downloads');
+    const view = await service.updateSettings({
+      downloadDir,
+      filenameTemplate: 'uploader_title',
+      codecPreference: 'quality',
+      proxy: 'http://127.0.0.1:7890',
+      connections: 6,
+      fragmentThreads: 3,
+      cookieBrowser: 'edge',
+    });
+    assert.equal(view.settings.downloadDir, downloadDir);
+    assert.equal(view.settings.filenameTemplate, 'uploader_title');
+    assert.equal(view.settings.codecPreference, 'quality');
+    assert.equal(view.settings.proxy, 'http://127.0.0.1:7890');
+    assert.equal(view.settings.connections, 6);
+    assert.equal(view.settings.fragmentThreads, 3);
+    assert.equal(view.settings.cookieBrowser, 'edge');
+    const saved = JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8'));
+    assert.equal(saved.filenameTemplate, 'uploader_title');
+    assert.equal(saved.connections, 6);
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
 });
 
 test('任务对外只暴露有限日志和结果', () => {
@@ -187,15 +235,22 @@ test('video arguments include --ffmpeg-dir only when the runtime is ready', () =
   };
   const without = buildVideoArgs({...base, download: false, optionIndex: null});
   assert.equal(without.includes('--ffmpeg-dir'), false);
+  assert.deepEqual(without.slice(without.indexOf('--filename-template'), without.indexOf('--filename-template') + 2), ['--filename-template', 'title_quality']);
   const withRuntime = buildVideoArgs({
     ...base,
     download: true,
     optionIndex: 2,
     ffmpegDir: 'G:\\data\\runtime\\ffmpeg\\packages\\ffmpeg-test',
+    proxy: 'http://127.0.0.1:7890',
+    connections: 3,
+    fragmentThreads: 2,
   });
   const index = withRuntime.indexOf('--ffmpeg-dir');
   assert.ok(index > 0);
   assert.equal(withRuntime[index + 1], 'G:\\data\\runtime\\ffmpeg\\packages\\ffmpeg-test');
+  assert.deepEqual(withRuntime.slice(withRuntime.indexOf('--connections'), withRuntime.indexOf('--connections') + 2), ['--connections', '3']);
+  assert.deepEqual(withRuntime.slice(withRuntime.indexOf('--fragment-threads'), withRuntime.indexOf('--fragment-threads') + 2), ['--fragment-threads', '2']);
+  assert.deepEqual(withRuntime.slice(withRuntime.indexOf('--proxy'), withRuntime.indexOf('--proxy') + 2), ['--proxy', 'http://127.0.0.1:7890']);
   assert.equal(withRuntime.includes('--download'), true);
   assert.deepEqual(withRuntime.slice(-2), ['--option-index', '2']);
 });

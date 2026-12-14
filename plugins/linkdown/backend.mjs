@@ -42,6 +42,7 @@ createPlugin({
     'linkdown.addShareTasks': params => service.addShareTasks(params.sessionId, params.entries, String(params.saveDir ?? '')),
     'linkdown.tasks': () => service.listTasks(),
     'linkdown.chooseFolder': () => service.chooseFolder(),
+    'linkdown.saveSettings': params => service.updateSettings(params ?? {}),
     'linkdown.setCookieBrowser': params => service.setCookieBrowser(String(params.browser ?? '')),
     'linkdown.biliLoginStart': () => service.startBiliLogin(),
     'linkdown.biliLoginStatus': () => service.biliLoginStatus(),

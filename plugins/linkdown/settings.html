@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>链接下载设置</title>
+  <link rel="stylesheet" href="../../shared/dock.css">
+  <link rel="stylesheet" href="page.css">
+</head>
+<body>
+  <main class="page">
+    <header class="head">
+      <div>
+        <h1>链接下载设置</h1>
+        <p class="sub">设置保存在本机插件数据目录，不会上传。</p>
+      </div>
+      <div class="head-actions">
+        <button id="back">返回</button>
+        <span id="state" class="state">读取中</span>
+      </div>
+    </header>
+
+    <section class="card settings-card">
+      <h2>通用</h2>
+      <p class="muted">下载位置、文件名格式和编码偏好。清晰度仍在每次解析后单独选择。</p>
+      <label class="label" for="download-dir">下载目录</label>
+      <div id="dir-controls">
+        <input id="download-dir" readonly>
+        <button id="choose-dir">选择</button>
+      </div>
+      <label class="label" for="filename-template">文件名格式</label>
+      <select id="filename-template">
+        <option value="title_quality">标题 [清晰度]</option>
+        <option value="title">标题</option>
+        <option value="title_id">标题 [视频 ID]</option>
+        <option value="uploader_title">作者 - 标题</option>
+      </select>
+      <label class="label" for="codec-preference">编码偏好</label>
+      <select id="codec-preference">
+        <option value="compat">兼容优先（H.264，兼容性最好）</option>
+        <option value="quality">体积优先（AV1/VP9/H.265，同画质更小）</option>
+        <option value="best">画质优先（同清晰度选码率最高）</option>
+      </select>
+      <div class="settings-actions">
+        <button id="save-general" class="primary">保存通用设置</button>
+        <span id="general-status" class="muted"></span>
+      </div>
+    </section>
+
+    <section class="card settings-card">
+      <h2>B 站</h2>
+      <p id="bili-status-text" class="muted">未登录</p>
+      <p class="muted">扫码登录后可解析会员番剧；Cookie 只保存在本机，不会上传。扫码登录优先于浏览器 Cookie。</p>
+      <div class="row">
+        <button id="bili-login" class="primary">扫码登录</button>
+        <button id="bili-logout" class="hidden">退出登录</button>
+      </div>
+      <div id="bili-qr-wrap" class="hidden">
+        <p id="bili-qr-hint" class="muted">请用 B 站 App 扫码</p>
+        <img id="bili-qr" alt="B 站登录二维码">
+        <button id="bili-qr-cancel">关闭二维码</button>
+      </div>
+      <p id="bili-error" class="error" role="alert"></p>
+
+      <hr class="settings-divider">
+      <h3>浏览器 Cookie（备用）</h3>
+      <p class="muted">扫码不可用时，可从本机浏览器读取 B 站 Cookie。会员番剧仍需要账号本身有 VIP；新版 Chrome/Edge 读不出来时，请先关闭浏览器再试。</p>
+      <label class="label" for="cookie-browser">浏览器</label>
+      <div id="cookie-controls">
+        <select id="cookie-browser">
+          <option value="">不使用</option>
+          <option value="edge">Edge</option>
+          <option value="chrome">Chrome</option>
+          <option value="firefox">Firefox</option>
+          <option value="brave">Brave</option>
+          <option value="opera">Opera</option>
+          <option value="vivaldi">Vivaldi</option>
+          <option value="chromium">Chromium</option>
+        </select>
+        <button id="cookie-save">保存</button>
+      </div>
+      <p id="cookie-status" class="muted"></p>
+    </section>
+
+    <section class="card settings-card">
+      <h2>高级</h2>
+      <p class="muted">网络与下载性能。默认值适合大多数网络，不清楚时不要改。</p>
+      <label class="label" for="proxy">代理</label>
+      <input id="proxy" placeholder="留空跟随系统，例如 http://127.0.0.1:7890">
+      <div class="settings-grid">
+        <div>
+          <label class="label" for="connections">每个文件连接数</label>
+          <input id="connections" type="number" min="1" max="32">
+        </div>
+        <div>
+          <label class="label" for="fragment-threads">分片下载线程</label>
+          <input id="fragment-threads" type="number" min="1" max="16">
+        </div>
+      </div>
+      <div class="settings-actions">
+        <button id="save-advanced" class="primary">保存高级设置</button>
+        <span id="advanced-status" class="muted"></span>
+      </div>
+
+      <hr class="settings-divider">
+      <h3>视频合并组件</h3>
+      <p id="runtime-detail" class="muted">正在检查 ffmpeg runtime…</p>
+      <div id="runtime-progress" class="hidden">
+        <div class="progress"><i id="runtime-progress-bar"></i></div>
+        <p id="runtime-progress-text" class="muted"></p>
+      </div>
+      <p id="runtime-error" class="error" role="alert"></p>
+      <button id="runtime-install" class="primary hidden">下载组件</button>
+      <p class="muted">下载前会校验固定 SHA-256；只影响视频合并/转码，不影响解析和 Mega 下载。</p>
+    </section>
+
+    <p id="error" class="error" role="alert"></p>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

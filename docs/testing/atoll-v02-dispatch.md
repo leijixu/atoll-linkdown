@@ -196,3 +196,16 @@
 - Node 33/33、Python 14/14；`verify-release --npm-dist`、tarball 安装结构断言和
   `npm publish --dry-run` 均通过。
 - npm 0.2.7 tarball：`36,895,269 B`，SHA-256 `b220be4b0e61ec008418c3b446f333bb4e1c88c9838e10c5c61fbe245858eace`。
+
+## 12. 0.2.8 设置页 MVP
+
+- 插件清单改为两个页面：`main`（链接下载）与 `settings`（设置）。
+- 通用设置：下载目录、文件名格式、编码偏好。
+- B 站设置：扫码登录、登录状态、退出登录、浏览器 Cookie 备用来源。
+- 高级设置：代理、每个文件连接数、分片下载线程、ffmpeg runtime 状态与下载。
+- `link-core.exe` 新增 `--filename-template`、`--codec-preference`、`--connections`、
+  `--fragment-threads`、`--proxy`；后端将设置校验后写入 `settings.json`。
+- Node 35/35、Python 16/16；`npm install` tarball 结构断言、`verify-release --npm-dist` 和
+  `npm publish --dry-run` 均通过。
+- 解析冒烟：`BV1GJ411x7h7` 使用新参数正常返回清晰度列表。
+- npm 0.2.8 tarball：`36,898,070 B`，SHA-256 `287da88214533c7312fb19fcc42de6641c5bbcbace15f09766a2aa059ceefc02`。

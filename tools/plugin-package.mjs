@@ -110,7 +110,10 @@ export function stagePlugin({stageRoot, version, service}) {
     behaviors: {autostart: false},
     backend: {runtime: 'node', entry: 'plugins/linkdown/backend.mjs'},
     capabilities: ['storage', 'network', 'services', 'dialogs'],
-    pages: [{id: 'main', title: PLUGIN_NAME, entry: 'plugins/linkdown/page.html'}],
+    pages: [
+      {id: 'main', title: PLUGIN_NAME, entry: 'plugins/linkdown/page.html'},
+      {id: 'settings', title: '设置', entry: 'plugins/linkdown/settings.html'},
+    ],
     files: {},
   };
   manifest.files = inventory(stageRoot);

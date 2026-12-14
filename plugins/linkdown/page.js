@@ -7,7 +7,7 @@ const state = {
   settings: null,
   dialog: null,
   runtime: null,
-  bili: {login: {state: 'idle'}, account: null, loggedIn: false, checked: false},
+  bili: {account: null, loggedIn: false, checked: false},
   busy: false,
 };
 try {
@@ -33,15 +33,6 @@ const runtimeLabels = {
   invalid: '需要修复',
   unavailable: '不可用',
   ready: '已就绪',
-};
-const browserLabels = {
-  edge: 'Edge',
-  chrome: 'Chrome',
-  firefox: 'Firefox',
-  brave: 'Brave',
-  opera: 'Opera',
-  vivaldi: 'Vivaldi',
-  chromium: 'Chromium',
 };
 const phaseLabels = {
   download: '下载',
@@ -88,36 +79,12 @@ function renderRuntime() {
 
 function renderBili() {
   const bili = state.bili || {};
-  const login = bili.login || {state: 'idle'};
-  const account = bili.account || login.account || null;
-  const running = login.state === 'running' || login.state === 'starting';
-  const wrap = $('bili-qr-wrap');
-  const qr = $('bili-qr');
-  wrap.classList.toggle('hidden', !running);
-  if (running && login.png) {
-    qr.src = `data:image/png;base64,${login.png}`;
-    qr.classList.remove('hidden');
-  } else {
-    qr.classList.add('hidden');
-    qr.removeAttribute('src');
-  }
-  if (running) {
-    $('bili-qr-hint').textContent = !login.png
-      ? '正在生成二维码…'
-      : login.status === 'scanned' ? '已扫码，请在手机上确认' : '请用 B 站 App 扫码';
-  }
-  let text = '未登录';
-  if (running) text = '扫码登录中…';
-  else if (login.state === 'success' || bili.loggedIn) {
-    text = account
+  const account = bili.account || null;
+  $('bili-status-text').textContent = bili.loggedIn
+    ? account
       ? `已登录：${account.name || 'B 站账号'}${account.vip ? `（${account.vip_label || '大会员'}）` : ''}`
-      : '已登录';
-  } else if (login.state === 'error') text = login.error || login.message || '登录失败';
-  $('bili-status-text').textContent = text;
-  $('bili-error').textContent = login.state === 'error' ? (login.error || login.message || '') : '';
-  $('bili-login').classList.toggle('hidden', running);
-  $('bili-login').textContent = bili.loggedIn ? '重新扫码' : '扫码登录';
-  $('bili-logout').classList.toggle('hidden', running || !(bili.loggedIn || login.state === 'success'));
+      : '已登录'
+    : '未登录';
 }
 
 async function call(method, params = {}) {
@@ -128,11 +95,6 @@ async function call(method, params = {}) {
 function render() {
   $('state').textContent = state.task?.state === 'running' ? '运行中' : '就绪';
   $('download-dir').textContent = state.settings?.downloadDir || '';
-  const cookieBrowser = state.settings?.cookieBrowser || '';
-  $('cookie-browser').value = cookieBrowser;
-  $('cookie-status').textContent = cookieBrowser
-    ? `已启用：从 ${browserLabels[cookieBrowser] || cookieBrowser} 读取 Cookie`
-    : '未启用，仅匿名解析';
   $('detect-card').classList.toggle('hidden', !state.detect);
   $('share-card').classList.toggle('hidden', !state.share);
   $('video-card').classList.toggle('hidden', !state.video?.result);
@@ -217,13 +179,6 @@ async function refresh() {
   } catch (reason) {
     state.runtime = {state: 'unavailable', error: reason.message || 'runtime 状态读取失败', installation: {state: 'idle'}};
   }
-  try {
-    state.bili.login = await call('linkdown.biliLoginStatus');
-    if (state.bili.login?.state === 'success' && state.bili.login.account) {
-      state.bili.account = state.bili.login.account;
-      state.bili.loggedIn = true;
-    }
-  } catch {}
   if (state.task?.state === 'done' && state.task.result?.options && state.task.kind === 'video-parse') {
     state.video = {url: state.task.url, result: state.task.result};
   }
@@ -263,7 +218,6 @@ function poll() {
       error(reason.message);
     }
     if (state.task?.state === 'running' || state.dialog?.pending || state.runtime?.installation?.state === 'running'
-      || state.bili?.login?.state === 'running' || state.bili?.login?.state === 'starting'
       || state.panTasks.some(row => ['queued', 'running'].includes(row.status))) poll();
   }, 1000);
 }
@@ -373,47 +327,16 @@ async function cancelTask() {
 $('detect').onclick = detect;
 $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
-$('cookie-save').onclick = async () => {
-  error('');
+const openSettings = async () => {
   try {
-    const view = await call('linkdown.setCookieBrowser', {browser: $('cookie-browser').value});
-    state.settings = view.settings;
-    render();
+    if (!window.Atoll?.dock?.openPage) throw Error('当前 Atoll 版本不支持设置页');
+    await window.Atoll.dock.openPage('settings');
   } catch (reason) {
     error(reason.message);
   }
 };
-$('bili-login').onclick = async () => {
-  error('');
-  try {
-    state.bili.login = await call('linkdown.biliLoginStart');
-    state.bili.checked = true;
-    renderBili();
-    poll();
-  } catch (reason) {
-    error(reason.message);
-  }
-};
-$('bili-logout').onclick = async () => {
-  error('');
-  try {
-    state.bili.login = await call('linkdown.biliLogout');
-    state.bili.account = null;
-    state.bili.loggedIn = false;
-    renderBili();
-  } catch (reason) {
-    error(reason.message);
-  }
-};
-$('bili-qr-cancel').onclick = async () => {
-  error('');
-  try {
-    state.bili.login = await call('linkdown.biliLoginCancel');
-    renderBili();
-  } catch (reason) {
-    error(reason.message);
-  }
-};
+$('open-settings').onclick = openSettings;
+$('open-settings-bili').onclick = openSettings;
 $('runtime-install').onclick = installRuntime;
 $('share-download').onclick = downloadShare;
 $('video-download').onclick = () => {

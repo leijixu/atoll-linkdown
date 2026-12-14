@@ -10,6 +10,10 @@ const MAX_TEXT = 4096;
 const MAX_URL = 2048;
 const RUNTIME_WAIT_MS = 90 * 1000;
 const BROWSER_COOKIE_SOURCES = new Set(['firefox', 'edge', 'chrome', 'brave', 'opera', 'vivaldi', 'chromium']);
+const FILENAME_TEMPLATES = new Set(['title_quality', 'title', 'title_id', 'uploader_title']);
+const CODEC_PREFERENCES = new Set(['compat', 'quality', 'best']);
+const PROXY_SCHEMES = new Set(['http:', 'https:', 'socks5:', 'socks5h:']);
+const MAX_PROXY = 500;
 
 export function validateUrl(value) {
   if (typeof value !== 'string') throw Error('链接必须是文本');
@@ -23,6 +27,63 @@ export function validateUrl(value) {
 
 export function defaultDownloadDir() {
   return path.join(os.homedir(), 'Downloads', '链接下载器');
+}
+
+/**
+ * 校验设置页提交的字段。只接受已知字段，避免把任意 JSON 写进插件数据目录。
+ */
+export function validateSettingsPatch(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw Error('设置必须是对象');
+  const allowed = new Set(['downloadDir', 'filenameTemplate', 'codecPreference', 'proxy', 'connections', 'fragmentThreads', 'cookieBrowser']);
+  for (const key of Object.keys(patch)) {
+    if (!allowed.has(key)) throw Error(`未知设置项：${key}`);
+  }
+  const next = {};
+  if ('downloadDir' in patch) {
+    if (typeof patch.downloadDir !== 'string' || !patch.downloadDir.trim()) throw Error('下载目录无效');
+    if (/\0/.test(patch.downloadDir)) throw Error('下载目录包含非法字符');
+    next.downloadDir = path.resolve(patch.downloadDir.trim());
+  }
+  if ('filenameTemplate' in patch) {
+    if (!FILENAME_TEMPLATES.has(patch.filenameTemplate)) throw Error('不支持的文件名格式');
+    next.filenameTemplate = patch.filenameTemplate;
+  }
+  if ('codecPreference' in patch) {
+    if (!CODEC_PREFERENCES.has(patch.codecPreference)) throw Error('不支持的编码偏好');
+    next.codecPreference = patch.codecPreference;
+  }
+  if ('proxy' in patch) {
+    if (typeof patch.proxy !== 'string') throw Error('代理必须是文本');
+    const proxy = patch.proxy.trim();
+    if (proxy.length > MAX_PROXY || /[\u0000-\u001f\u007f]/.test(proxy)) throw Error('代理地址无效');
+    if (proxy) {
+      let parsed;
+      try {
+        parsed = new URL(proxy);
+      } catch {
+        throw Error('代理地址无效');
+      }
+      if (!PROXY_SCHEMES.has(parsed.protocol) || !parsed.hostname) throw Error('代理只支持 http/https/socks5/socks5h');
+    }
+    next.proxy = proxy;
+  }
+  if ('connections' in patch) {
+    const value = Number(patch.connections);
+    if (!Number.isInteger(value) || value < 1 || value > 32) throw Error('每个文件连接数必须是 1–32');
+    next.connections = value;
+  }
+  if ('fragmentThreads' in patch) {
+    const value = Number(patch.fragmentThreads);
+    if (!Number.isInteger(value) || value < 1 || value > 16) throw Error('分片线程数必须是 1–16');
+    next.fragmentThreads = value;
+  }
+  if ('cookieBrowser' in patch) {
+    if (typeof patch.cookieBrowser !== 'string') throw Error('浏览器 Cookie 来源无效');
+    const value = patch.cookieBrowser.trim().toLowerCase();
+    if (value && !BROWSER_COOKIE_SOURCES.has(value)) throw Error('不支持的浏览器 Cookie 来源');
+    next.cookieBrowser = value;
+  }
+  return next;
 }
 
 export function parseJsonLine(text) {
@@ -76,7 +137,21 @@ export function publicRuntimeStatus(status, manifest, installation = null) {
   };
 }
 
-export function buildVideoArgs({url, download = false, optionIndex = null, dataRoot, outDir, ffmpegDir = '', ffmpegRequired = false, cookiesFromBrowser = ''}) {
+export function buildVideoArgs({
+  url,
+  download = false,
+  optionIndex = null,
+  dataRoot,
+  outDir,
+  ffmpegDir = '',
+  ffmpegRequired = false,
+  cookiesFromBrowser = '',
+  filenameTemplate = 'title_quality',
+  codecPreference = 'compat',
+  proxy = '',
+  connections = 1,
+  fragmentThreads = 1,
+}) {
   const args = [
     '--url',
     url,
@@ -87,6 +162,11 @@ export function buildVideoArgs({url, download = false, optionIndex = null, dataR
     '--max-seconds',
     '600',
   ];
+  args.push('--filename-template', filenameTemplate);
+  args.push('--codec-preference', codecPreference);
+  args.push('--connections', String(connections));
+  args.push('--fragment-threads', String(fragmentThreads));
+  if (proxy) args.push('--proxy', proxy);
   if (ffmpegDir) args.push('--ffmpeg-dir', ffmpegDir);
   if (cookiesFromBrowser) args.push('--cookies-from-browser', cookiesFromBrowser);
   // 运行时就绪时 link-core 自行合并；明确标记需要合并却拿不到 ffmpeg 时让 link-core 明确拒绝，
@@ -289,6 +369,11 @@ export function createLinkdownService({
   let settingsError = '';
   let settings = {
     downloadDir: initialDownloadDir ? path.resolve(initialDownloadDir) : defaultDownloadDir(),
+    filenameTemplate: 'title_quality',
+    codecPreference: 'compat',
+    proxy: '',
+    connections: 1,
+    fragmentThreads: 1,
     cookieBrowser: '',
   };
   let runtimeInstallState = {state: 'idle', phase: '', received: 0, total: 0, percent: 0, startedAt: '', finishedAt: '', error: ''};
@@ -310,25 +395,28 @@ export function createLinkdownService({
       }
       if (raw) {
         const row = JSON.parse(raw);
-        if (typeof row.downloadDir === 'string' && row.downloadDir.trim()) {
-          settings.downloadDir = path.resolve(row.downloadDir);
-        }
-        if (typeof row.cookieBrowser === 'string' && BROWSER_COOKIE_SOURCES.has(row.cookieBrowser)) {
-          settings.cookieBrowser = row.cookieBrowser;
-        }
+        settings = {...settings, ...validateSettingsPatch(row)};
       }
     } catch {
-      settingsError = '设置读取失败，已使用默认下载目录';
+      settingsError = '设置读取失败，已使用默认值';
     }
     fs.mkdirSync(settings.downloadDir, {recursive: true});
   }
 
   async function saveSettings(patch) {
-    settings = {...settings, ...patch};
+    settings = {...settings, ...validateSettingsPatch(patch)};
     if (typeof settings.downloadDir !== 'string' || !settings.downloadDir.trim()) throw Error('下载目录无效');
     settings.downloadDir = path.resolve(settings.downloadDir);
     fs.mkdirSync(settings.downloadDir, {recursive: true});
-    const text = JSON.stringify({downloadDir: settings.downloadDir, cookieBrowser: settings.cookieBrowser});
+    const text = JSON.stringify({
+      downloadDir: settings.downloadDir,
+      filenameTemplate: settings.filenameTemplate,
+      codecPreference: settings.codecPreference,
+      proxy: settings.proxy,
+      connections: settings.connections,
+      fragmentThreads: settings.fragmentThreads,
+      cookieBrowser: settings.cookieBrowser,
+    });
     if (context.storage?.write) await context.storage.write('config', 'settings.json', text);
     else fs.writeFileSync(path.join(dataRoot, 'settings.json'), text);
   }
@@ -337,6 +425,11 @@ export function createLinkdownService({
     const value = String(browser ?? '').trim().toLowerCase();
     if (value && !BROWSER_COOKIE_SOURCES.has(value)) throw Error('不支持的浏览器 Cookie 来源');
     await saveSettings({cookieBrowser: value});
+    return view();
+  }
+
+  async function updateSettings(patch) {
+    await saveSettings(patch);
     return view();
   }
 
@@ -496,7 +589,16 @@ export function createLinkdownService({
     return {
       state: panInfo ? 'ready' : 'starting',
       pan: {...panInfo, pid: pan.pid, events: pan.events.slice(-5)},
-      settings: {downloadDir: settings.downloadDir, cookieBrowser: settings.cookieBrowser, error: settingsError},
+      settings: {
+        downloadDir: settings.downloadDir,
+        filenameTemplate: settings.filenameTemplate,
+        codecPreference: settings.codecPreference,
+        proxy: settings.proxy,
+        connections: settings.connections,
+        fragmentThreads: settings.fragmentThreads,
+        cookieBrowser: settings.cookieBrowser,
+        error: settingsError,
+      },
       task: publicTask(latestTask),
       dialog: {pending: dialogPending, error: dialogError},
       runtime: {
@@ -679,6 +781,11 @@ export function createLinkdownService({
       outDir: dir,
       ffmpegDir,
       cookiesFromBrowser: settings.cookieBrowser,
+      filenameTemplate: settings.filenameTemplate,
+      codecPreference: settings.codecPreference,
+      proxy: settings.proxy,
+      connections: settings.connections,
+      fragmentThreads: settings.fragmentThreads,
       // 明确需要 ffmpeg 却拿不到目录时（含安装器没有下载能力），让 link-core 拒绝合并，
       // 而不是悄悄下成「视频一条 + 音频一条」两个文件。
       ffmpegRequired: required && !ffmpegDir,
@@ -773,6 +880,7 @@ export function createLinkdownService({
     addShareTasks,
     listTasks,
     chooseFolder,
+    updateSettings,
     setCookieBrowser,
     biliLoginStatus,
     startBiliLogin,
