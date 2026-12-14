@@ -77,16 +77,6 @@ function renderRuntime() {
   }
 }
 
-function renderBili() {
-  const bili = state.bili || {};
-  const account = bili.account || null;
-  $('bili-main-status').textContent = bili.loggedIn
-    ? account
-      ? `已登录：${account.name || 'B 站账号'}${account.vip ? `（${account.vip_label || '大会员'}）` : ''}`
-      : '已登录'
-    : '未登录';
-}
-
 async function call(method, params = {}) {
   if (!window.Atoll?.call) throw Error('Atoll 页面桥不可用');
   return window.Atoll.call(method, params);
@@ -102,8 +92,6 @@ function render() {
   $('pan-card').classList.toggle('hidden', !state.panTasks.length);
   $('error').textContent = state.settings?.error || state.dialog?.error || '';
   renderRuntime();
-  renderBili();
-
   if (state.detect) {
     const shares = state.detect.shares || [];
     const direct = state.detect.direct || [];
@@ -336,7 +324,6 @@ const openSettings = async () => {
   }
 };
 $('open-settings').onclick = openSettings;
-$('open-settings-bili').onclick = openSettings;
 $('runtime-install').onclick = installRuntime;
 $('share-download').onclick = downloadShare;
 $('video-download').onclick = () => {
