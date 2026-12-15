@@ -22,6 +22,11 @@ def parse_args():
                         choices=("compat", "quality", "best"))
     parser.add_argument("--connections", type=int, default=1)
     parser.add_argument("--fragment-threads", type=int, default=1)
+    parser.add_argument("--subfolder", choices=("none", "platform", "platform_uploader"), default="none")
+    parser.add_argument("--save-cover", action="store_true")
+    parser.add_argument("--embed-cover", action="store_true")
+    parser.add_argument("--save-subs", action="store_true")
+    parser.add_argument("--sub-langs", choices=("zh_orig", "zh", "all"), default="zh_orig")
     parser.add_argument("--proxy", default="")
     parser.add_argument("--prefer-res", type=int, default=-1)
     parser.add_argument("--prefer-kind", choices=("video", "audio"), default="")
@@ -238,12 +243,13 @@ def main():
         settings.cookie_browser = cookie_browser
     else:
         settings.cookie_mode = "none"
-    settings.save_cover = False
-    settings.embed_cover = False
+    settings.save_cover = args.save_cover
+    settings.embed_cover = args.embed_cover
     settings.save_danmaku = False
     settings.burn_danmaku = False
-    settings.save_subs = False
-    settings.subfolder = "none"
+    settings.save_subs = args.save_subs
+    settings.sub_langs = args.sub_langs
+    settings.subfolder = args.subfolder
     settings.filename_template = args.filename_template
     settings.codec_preference = args.codec_preference
     settings.download_dir = args.out or os.path.join(args.data_dir, "downloads")

@@ -221,3 +221,15 @@
   `main:true settings:false`。
 - Node 35/35、Python 16/16；`verify-release --npm-dist`、tarball 安装断言和 `npm publish --dry-run` 通过。
 - npm 0.2.9 tarball：`36,898,183 B`，SHA-256 `a5a6f2b60835900279a430d17888e455b143a705e54763860637b946452c54c7`。
+
+## 14. 0.3.0 选集队列与下载记录
+
+- B 站多 P/合集：`link-core` 返回 `collection`，页面显示选集卡片，支持全选、清空和清晰度偏好。
+- 顺序队列：多集逐个下载，支持取消、失败/取消重试；单集失败不阻塞后续。
+- 下载记录：完成/失败视频写入 `history.json`，支持打开所在目录和重新下载/重试。
+- 设置页：自动分文件夹、保存封面、封面写入视频、保存字幕、字幕语言。
+- link-core 新增 `--prefer-res`、`--prefer-kind`、`--subfolder`、`--save-cover`、
+  `--embed-cover`、`--save-subs`、`--sub-langs`。
+- Node 39/39、Python 20/20；`BV1JGCQzMECs` 解析出 4 个分P；P1、P2 顺序音频下载成功；
+  `--subfolder platform` 实际输出到 `out/B站/`。
+- npm 0.3.0 tarball：`36,904,115 B`，SHA-256 `a3ac1dfd85e1048e6ba566c4379aa166ebbafff1608e33305cc2764d8ca96b0f`。

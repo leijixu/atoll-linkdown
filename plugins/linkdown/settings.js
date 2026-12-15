@@ -54,6 +54,11 @@
     $('settings-download-dir').value = settings.downloadDir || '';
     $('filename-template').value = settings.filenameTemplate || 'title_quality';
     $('codec-preference').value = settings.codecPreference || 'compat';
+    $('subfolder').value = settings.subfolder || 'none';
+    $('save-cover').checked = settings.saveCover === true;
+    $('embed-cover').checked = settings.embedCover === true;
+    $('save-subs').checked = settings.saveSubs === true;
+    $('sub-langs').value = settings.subLangs || 'zh_orig';
     $('proxy').value = settings.proxy || '';
     $('connections').value = String(settings.connections || 1);
     $('fragment-threads').value = String(settings.fragmentThreads || 1);
@@ -204,6 +209,11 @@
         downloadDir: $('settings-download-dir').value,
         filenameTemplate: $('filename-template').value,
         codecPreference: $('codec-preference').value,
+        subfolder: $('subfolder').value,
+        saveCover: $('save-cover').checked,
+        embedCover: $('embed-cover').checked,
+        saveSubs: $('save-subs').checked,
+        subLangs: $('sub-langs').value,
       });
       state.settings = view.settings || {};
       status('settings-general-status', '已保存');

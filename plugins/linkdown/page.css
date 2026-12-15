@@ -41,13 +41,13 @@ button:disabled { opacity: .5; cursor: default; }
 .collection-toolbar button { margin: 0; }
 .collection-entries { max-height: 260px; overflow: auto; }
 .entry.current { box-shadow: inset 2px 0 0 var(--dock-accent, #2d6cdf); }
-.queue-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
-.queue-entry .queue-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.queue-entry .queue-meta { color: var(--dock-muted, #a1a1a6); font-size: 12px; }
+.queue-entry, .history-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
+.queue-entry .queue-title, .history-entry .queue-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-entry .queue-meta, .history-entry .queue-meta { color: var(--dock-muted, #a1a1a6); font-size: 12px; }
 .queue-entry .progress { grid-column: 1 / -1; margin: 2px 0 0; }
-.queue-entry .queue-actions { display: flex; gap: 6px; }
-.queue-entry .queue-actions button { margin: 0; padding: 4px 10px; }
-.queue-entry .error { grid-column: 1 / -1; margin: 0; }
+.queue-entry .queue-actions, .history-entry .queue-actions { display: flex; gap: 6px; }
+.queue-entry .queue-actions button, .history-entry .queue-actions button { margin: 0; padding: 4px 10px; }
+.queue-entry .error, .history-entry .error { grid-column: 1 / -1; margin: 0; }
 #video-login-hint { color: #e0a020; margin: 4px 0 0; }
 #bili-qr-wrap {
   display: flex;

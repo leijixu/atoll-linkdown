@@ -7,6 +7,7 @@ const state = {
   collectionSelected: new Set(),
   task: null,
   videoQueue: [],
+  history: [],
   panTasks: [],
   settings: null,
   dialog: null,
@@ -157,6 +158,26 @@ function renderQueue() {
   }).join('');
 }
 
+function renderHistory() {
+  const rows = state.history || [];
+  $('history-card').classList.toggle('hidden', !rows.length);
+  if (!rows.length) return;
+  $('history-count').textContent = `${rows.length} 条`;
+  $('history-entries').innerHTML = rows.map(row => {
+    const finished = row.finishedAt ? new Date(row.finishedAt).toLocaleString('zh-CN', {hour12: false}) : '';
+    const size = bytes(row.bytes);
+    return `<div class="entry history-entry">
+      <span class="queue-title">${esc(row.title || row.url)}</span>
+      <div class="queue-actions">
+        <button data-history-action="folder" data-id="${esc(row.id)}">打开目录</button>
+        <button data-history-action="retry" data-id="${esc(row.id)}">${row.state === 'error' ? '重试' : '重新下载'}</button>
+      </div>
+      <span class="queue-meta">${row.state === 'done' ? '完成' : '失败'}${size ? ` · ${size}` : ''}${finished ? ` · ${esc(finished)}` : ''}</span>
+      ${row.error ? `<p class="error">${esc(row.error)}</p>` : ''}
+    </div>`;
+  }).join('');
+}
+
 async function call(method, params = {}) {
   if (!window.Atoll?.call) throw Error('Atoll 页面桥不可用');
   return window.Atoll.call(method, params);
@@ -176,6 +197,7 @@ function render() {
   renderRuntime();
   renderCollection();
   renderQueue();
+  renderHistory();
   if (state.detect) {
     const shares = state.detect.shares || [];
     const direct = state.detect.direct || [];
@@ -247,6 +269,7 @@ async function refresh() {
   state.dialog = view.dialog;
   state.task = view.task;
   state.videoQueue = Array.isArray(view.videoQueue) ? view.videoQueue : [];
+  state.history = Array.isArray(view.history) ? view.history : [];
   try {
     state.runtime = await call('linkdown.runtimeStatus');
   } catch (reason) {
@@ -457,6 +480,27 @@ async function handleQueueAction(event) {
   }
 }
 
+async function handleHistoryAction(event) {
+  const button = event.target.closest?.('button[data-history-action]');
+  if (!button) return;
+  error('');
+  try {
+    const id = button.dataset.id;
+    if (button.dataset.historyAction === 'folder') {
+      await call('linkdown.openFolder', {id});
+      return;
+    }
+    const view = await call('linkdown.retryDownload', {id});
+    if (Array.isArray(view?.videoQueue)) state.videoQueue = view.videoQueue;
+    if (view?.task) state.task = view.task;
+    if (Array.isArray(view?.history)) state.history = view.history;
+    render();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
 $('detect').onclick = detect;
 $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
@@ -490,6 +534,7 @@ $('collection-entries').onchange = event => {
 };
 $('collection-download').onclick = downloadCollection;
 $('queue-entries').onclick = handleQueueAction;
+$('history-entries').onclick = handleHistoryAction;
 $('video-download').onclick = () => {
   const option = document.querySelector('input[name="quality"]:checked');
   if (!option || !state.video?.url) return error('请先解析并选择清晰度');

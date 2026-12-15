@@ -28,15 +28,33 @@ test('默认下载目录在用户下载目录下', () => {
 });
 
 test('设置只接受已知字段和合法范围', () => {
-  assert.deepEqual(validateSettingsPatch({filenameTemplate: 'title', codecPreference: 'best', connections: 4, fragmentThreads: 2}), {
+  assert.deepEqual(validateSettingsPatch({
     filenameTemplate: 'title',
     codecPreference: 'best',
+    subfolder: 'platform_uploader',
+    saveCover: true,
+    embedCover: true,
+    saveSubs: true,
+    subLangs: 'all',
+    connections: 4,
+    fragmentThreads: 2,
+  }), {
+    filenameTemplate: 'title',
+    codecPreference: 'best',
+    subfolder: 'platform_uploader',
+    saveCover: true,
+    embedCover: true,
+    saveSubs: true,
+    subLangs: 'all',
     connections: 4,
     fragmentThreads: 2,
   });
   assert.throws(() => validateSettingsPatch({unknown: true}), /未知设置项/);
   assert.throws(() => validateSettingsPatch({filenameTemplate: 'bad'}), /文件名格式/);
   assert.throws(() => validateSettingsPatch({codecPreference: 'bad'}), /编码偏好/);
+  assert.throws(() => validateSettingsPatch({subfolder: 'bad'}), /分文件夹/);
+  assert.throws(() => validateSettingsPatch({subLangs: 'bad'}), /字幕语言/);
+  assert.throws(() => validateSettingsPatch({saveCover: 'true'}), /布尔值/);
   assert.throws(() => validateSettingsPatch({proxy: 'ftp://example.com'}), /代理只支持/);
   assert.throws(() => validateSettingsPatch({connections: 0}), /连接数/);
   assert.throws(() => validateSettingsPatch({fragmentThreads: 17}), /线程数/);
@@ -54,6 +72,11 @@ test('设置保存后可从 view 读取并持久化', async () => {
       downloadDir,
       filenameTemplate: 'uploader_title',
       codecPreference: 'quality',
+      subfolder: 'platform',
+      saveCover: true,
+      embedCover: false,
+      saveSubs: true,
+      subLangs: 'zh',
       proxy: 'http://127.0.0.1:7890',
       connections: 6,
       fragmentThreads: 3,
@@ -62,6 +85,10 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(view.settings.downloadDir, downloadDir);
     assert.equal(view.settings.filenameTemplate, 'uploader_title');
     assert.equal(view.settings.codecPreference, 'quality');
+    assert.equal(view.settings.subfolder, 'platform');
+    assert.equal(view.settings.saveCover, true);
+    assert.equal(view.settings.saveSubs, true);
+    assert.equal(view.settings.subLangs, 'zh');
     assert.equal(view.settings.proxy, 'http://127.0.0.1:7890');
     assert.equal(view.settings.connections, 6);
     assert.equal(view.settings.fragmentThreads, 3);
@@ -69,6 +96,10 @@ test('设置保存后可从 view 读取并持久化', async () => {
     const saved = JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8'));
     assert.equal(saved.filenameTemplate, 'uploader_title');
     assert.equal(saved.connections, 6);
+    assert.equal(saved.subfolder, 'platform');
+    assert.equal(saved.saveCover, true);
+    assert.equal(saved.saveSubs, true);
+    assert.equal(saved.subLangs, 'zh');
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
   }
@@ -255,6 +286,19 @@ test('video arguments include --ffmpeg-dir only when the runtime is ready', () =
   assert.deepEqual(withRuntime.slice(-2), ['--option-index', '2']);
   const batch = buildVideoArgs({...base, preferRes: 1080});
   assert.deepEqual(batch.slice(batch.indexOf('--prefer-res'), batch.indexOf('--prefer-res') + 2), ['--prefer-res', '1080']);
+  const saved = buildVideoArgs({
+    ...base,
+    subfolder: 'platform_uploader',
+    saveCover: true,
+    embedCover: true,
+    saveSubs: true,
+    subLangs: 'all',
+  });
+  assert.deepEqual(saved.slice(saved.indexOf('--subfolder'), saved.indexOf('--subfolder') + 2), ['--subfolder', 'platform_uploader']);
+  assert.equal(saved.includes('--save-cover'), true);
+  assert.equal(saved.includes('--embed-cover'), true);
+  assert.equal(saved.includes('--save-subs'), true);
+  assert.deepEqual(saved.slice(saved.indexOf('--sub-langs'), saved.indexOf('--sub-langs') + 2), ['--sub-langs', 'all']);
 });
 
 test('startVideo passes the verified runtime directory to link-core', async () => {
@@ -404,6 +448,68 @@ test('enqueueVideos rejects empty or invalid items without partial queue entries
     assert.throws(() => service.enqueueVideos({items: []}), /选择要下载的剧集/);
     assert.throws(() => service.enqueueVideos({items: [{url: 'https://example.com/a'}, {url: 'file:///bad'}]}), /http\/https/);
     assert.equal(service.view().videoQueue.length, 0);
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('download history records completed downloads and retry starts a new task', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-history-'));
+  const spawns = [];
+  const opened = [];
+  const filepath = path.join(data, 'downloads', 'History Video.mp4');
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      openFolderImpl: (exe, args) => {
+        opened.push({exe, args});
+        return {unref() {}};
+      },
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.startVideo({url: 'https://example.com/history.mp4', download: true, optionIndex: 0});
+    await waitFor(() => spawns.length === 1, '历史任务未启动');
+    fs.mkdirSync(path.dirname(filepath), {recursive: true});
+    fs.writeFileSync(filepath, 'video');
+    finishChild(spawns[0].child, {
+      ok: true,
+      options: [],
+      title: 'History Video',
+      platform: 'B站',
+      uploader: 'UP',
+      download: {ok: true, filepath, bytes: 1234},
+    });
+    await waitFor(() => service.view().history.length === 1, '历史记录未写入');
+    const record = service.view().history[0];
+    assert.equal(record.title, 'History Video');
+    assert.equal(record.platform, 'B站');
+    assert.equal(record.state, 'done');
+    assert.equal(record.bytes, 1234);
+    assert.equal(record.filepath, filepath);
+    assert.deepEqual(service.openHistoryFolder(record.id), {opened: true, target: filepath});
+    assert.deepEqual(opened[0], {exe: 'explorer.exe', args: ['/select,', filepath]});
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const saved = JSON.parse(fs.readFileSync(path.join(data, 'history.json'), 'utf8'));
+    assert.equal(saved[0].title, 'History Video');
+
+    const retried = await service.retryDownload(record.id);
+    assert.ok(['starting', 'running'].includes(retried.task.state));
+    await waitFor(() => spawns.length === 2, '重试任务未启动');
+    finishChild(spawns[1].child, {
+      ok: true,
+      options: [],
+      title: 'History Video',
+      download: {ok: true, filepath, bytes: 1234},
+    });
+    await waitFor(() => service.view().history.length === 2, '重试历史未写入');
+    await service.stop();
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
   }

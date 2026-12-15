@@ -99,6 +99,11 @@
         <div id="queue-entries" class="entries"></div>
       </section>
 
+      <section id="history-card" class="card hidden">
+        <h2>下载记录 <span id="history-count" class="muted"></span></h2>
+        <div id="history-entries" class="entries"></div>
+      </section>
+
       <section id="pan-card" class="card hidden">
         <h2>网盘任务</h2>
         <div id="pan-tasks"></div>
@@ -137,6 +142,21 @@
           <option value="compat">兼容优先（H.264，兼容性最好）</option>
           <option value="quality">体积优先（AV1/VP9/H.265，同画质更小）</option>
           <option value="best">画质优先（同清晰度选码率最高）</option>
+        </select>
+        <label class="label" for="subfolder">自动分文件夹</label>
+        <select id="subfolder">
+          <option value="none">不分文件夹</option>
+          <option value="platform">按平台</option>
+          <option value="platform_uploader">按平台 + 作者</option>
+        </select>
+        <label class="check"><input id="save-cover" type="checkbox"> 保存封面</label>
+        <label class="check"><input id="embed-cover" type="checkbox"> 把封面写进视频文件</label>
+        <label class="check"><input id="save-subs" type="checkbox"> 保存字幕</label>
+        <label class="label" for="sub-langs">字幕语言</label>
+        <select id="sub-langs">
+          <option value="zh_orig">中文 + 原语言</option>
+          <option value="zh">只要中文</option>
+          <option value="all">全部人工字幕</option>
         </select>
         <div class="settings-actions">
           <button id="save-general" class="primary">保存通用设置</button>

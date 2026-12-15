@@ -12,6 +12,8 @@ const RUNTIME_WAIT_MS = 90 * 1000;
 const BROWSER_COOKIE_SOURCES = new Set(['firefox', 'edge', 'chrome', 'brave', 'opera', 'vivaldi', 'chromium']);
 const FILENAME_TEMPLATES = new Set(['title_quality', 'title', 'title_id', 'uploader_title']);
 const CODEC_PREFERENCES = new Set(['compat', 'quality', 'best']);
+const SUBFOLDER_MODES = new Set(['none', 'platform', 'platform_uploader']);
+const SUB_LANGS = new Set(['zh_orig', 'zh', 'all']);
 const PROXY_SCHEMES = new Set(['http:', 'https:', 'socks5:', 'socks5h:']);
 const MAX_PROXY = 500;
 
@@ -34,7 +36,11 @@ export function defaultDownloadDir() {
  */
 export function validateSettingsPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw Error('设置必须是对象');
-  const allowed = new Set(['downloadDir', 'filenameTemplate', 'codecPreference', 'proxy', 'connections', 'fragmentThreads', 'cookieBrowser']);
+  const allowed = new Set([
+    'downloadDir', 'filenameTemplate', 'codecPreference', 'subfolder',
+    'saveCover', 'embedCover', 'saveSubs', 'subLangs',
+    'proxy', 'connections', 'fragmentThreads', 'cookieBrowser',
+  ]);
   for (const key of Object.keys(patch)) {
     if (!allowed.has(key)) throw Error(`未知设置项：${key}`);
   }
@@ -51,6 +57,20 @@ export function validateSettingsPatch(patch) {
   if ('codecPreference' in patch) {
     if (!CODEC_PREFERENCES.has(patch.codecPreference)) throw Error('不支持的编码偏好');
     next.codecPreference = patch.codecPreference;
+  }
+  if ('subfolder' in patch) {
+    if (!SUBFOLDER_MODES.has(patch.subfolder)) throw Error('不支持的自动分文件夹方式');
+    next.subfolder = patch.subfolder;
+  }
+  for (const key of ['saveCover', 'embedCover', 'saveSubs']) {
+    if (key in patch) {
+      if (typeof patch[key] !== 'boolean') throw Error(`${key} 必须是布尔值`);
+      next[key] = patch[key];
+    }
+  }
+  if ('subLangs' in patch) {
+    if (!SUB_LANGS.has(patch.subLangs)) throw Error('不支持的字幕语言');
+    next.subLangs = patch.subLangs;
   }
   if ('proxy' in patch) {
     if (typeof patch.proxy !== 'string') throw Error('代理必须是文本');
@@ -155,6 +175,11 @@ export function buildVideoArgs({
   proxy = '',
   connections = 1,
   fragmentThreads = 1,
+  subfolder = 'none',
+  saveCover = false,
+  embedCover = false,
+  saveSubs = false,
+  subLangs = 'zh_orig',
   preferRes = null,
   preferKind = '',
 }) {
@@ -172,6 +197,13 @@ export function buildVideoArgs({
   args.push('--codec-preference', codecPreference);
   args.push('--connections', String(connections));
   args.push('--fragment-threads', String(fragmentThreads));
+  args.push('--subfolder', subfolder);
+  if (saveCover) args.push('--save-cover');
+  if (embedCover) args.push('--embed-cover');
+  if (saveSubs) {
+    args.push('--save-subs');
+    args.push('--sub-langs', subLangs);
+  }
   if (proxy) args.push('--proxy', proxy);
   if (preferKind === 'audio') args.push('--prefer-kind', 'audio');
   else if (Number.isInteger(preferRes) && preferRes >= 0) args.push('--prefer-res', String(preferRes));
@@ -334,6 +366,7 @@ export function createLinkdownService({
   fetchImpl = globalThis.fetch,
   now = Date.now,
   runtimeWaitMs = RUNTIME_WAIT_MS,
+  openFolderImpl = spawn,
 }) {
   if (!context?.dataDirectory) throw Error('插件数据目录不可用');
   const dataRoot = context.dataDirectory;
@@ -382,6 +415,11 @@ export function createLinkdownService({
     downloadDir: initialDownloadDir ? path.resolve(initialDownloadDir) : defaultDownloadDir(),
     filenameTemplate: 'title_quality',
     codecPreference: 'compat',
+    subfolder: 'none',
+    saveCover: false,
+    embedCover: false,
+    saveSubs: false,
+    subLangs: 'zh_orig',
     proxy: '',
     connections: 1,
     fragmentThreads: 1,
@@ -391,6 +429,8 @@ export function createLinkdownService({
   let runtimeInstallTask = null;
   let runtimeLastEvent = null;
   let lastParsed = null;
+  let downloadHistory = [];
+  let historyWrite = Promise.resolve();
   let biliLoginState = {state: 'idle', qr: '', png: '', status: '', message: '', account: null, error: '', startedAt: '', finishedAt: ''};
   let biliLoginChild = null;
   let biliLoginTimer = null;
@@ -423,6 +463,11 @@ export function createLinkdownService({
       downloadDir: settings.downloadDir,
       filenameTemplate: settings.filenameTemplate,
       codecPreference: settings.codecPreference,
+      subfolder: settings.subfolder,
+      saveCover: settings.saveCover,
+      embedCover: settings.embedCover,
+      saveSubs: settings.saveSubs,
+      subLangs: settings.subLangs,
       proxy: settings.proxy,
       connections: settings.connections,
       fragmentThreads: settings.fragmentThreads,
@@ -430,6 +475,112 @@ export function createLinkdownService({
     });
     if (context.storage?.write) await context.storage.write('config', 'settings.json', text);
     else fs.writeFileSync(path.join(dataRoot, 'settings.json'), text);
+  }
+
+  function cleanHistoryRecord(row) {
+    if (!row || typeof row !== 'object') return null;
+    const id = String(row.id ?? '').trim();
+    const url = typeof row.url === 'string' ? row.url.slice(0, MAX_URL) : '';
+    if (!id || !url) return null;
+    const preferKind = ['video', 'audio'].includes(row.preferKind) ? row.preferKind : '';
+    return {
+      id,
+      url,
+      title: String(row.title || '').slice(0, 300),
+      platform: String(row.platform || '').slice(0, 80),
+      uploader: String(row.uploader || '').slice(0, 200),
+      state: row.state === 'done' ? 'done' : 'error',
+      error: String(row.error || '').slice(0, 500),
+      filepath: String(row.filepath || '').slice(0, 1000),
+      bytes: Math.max(0, Number(row.bytes) || 0),
+      dir: String(row.dir || '').slice(0, 1000),
+      optionIndex: Number.isInteger(row.optionIndex) ? row.optionIndex : null,
+      needsFfmpeg: row.needsFfmpeg === true,
+      preferRes: Number.isInteger(row.preferRes) ? row.preferRes : null,
+      preferKind,
+      finishedAt: String(row.finishedAt || ''),
+    };
+  }
+
+  async function readHistory() {
+    try {
+      let raw = null;
+      if (context.storage?.read) raw = await context.storage.read('config', 'history.json');
+      else {
+        const file = path.join(dataRoot, 'history.json');
+        if (fs.existsSync(file)) raw = fs.readFileSync(file, 'utf8');
+      }
+      if (!raw) return;
+      const rows = JSON.parse(raw);
+      if (Array.isArray(rows)) downloadHistory = rows.map(cleanHistoryRecord).filter(Boolean).slice(0, 200);
+    } catch {
+      downloadHistory = [];
+    }
+  }
+
+  function persistHistory() {
+    const text = JSON.stringify(downloadHistory);
+    const write = () => context.storage?.write
+      ? context.storage.write('config', 'history.json', text)
+      : fs.promises.writeFile(path.join(dataRoot, 'history.json'), text);
+    historyWrite = historyWrite.then(write, write).catch(() => {});
+  }
+
+  function recordDownload(task) {
+    if (!task?.download || task.historyRecorded || !['done', 'error'].includes(task.state)) return;
+    task.historyRecorded = true;
+    const download = task.result?.download || {};
+    const filepath = String(download.filepath || '');
+    const row = cleanHistoryRecord({
+      id: `${now()}-${task.id}-${Math.random().toString(36).slice(2, 8)}`,
+      url: task.url,
+      title: task.result?.title || task.title || task.url,
+      platform: task.result?.platform || '',
+      uploader: task.result?.uploader || '',
+      state: task.state,
+      error: task.error || download.error || '',
+      filepath,
+      bytes: download.bytes || download.size || 0,
+      dir: filepath ? path.dirname(filepath) : settings.downloadDir,
+      optionIndex: task.optionIndex,
+      needsFfmpeg: task.ffmpeg?.required === true,
+      preferRes: task.preferRes,
+      preferKind: task.preferKind,
+      finishedAt: new Date(now()).toISOString(),
+    });
+    if (!row) return;
+    downloadHistory = [row, ...downloadHistory].slice(0, 200);
+    persistHistory();
+  }
+
+  function openHistoryFolder(id) {
+    const row = downloadHistory.find(item => item.id === String(id));
+    if (!row) throw Error('下载记录不存在');
+    const filepath = row.filepath && fs.existsSync(row.filepath) ? row.filepath : '';
+    const target = filepath || row.dir || settings.downloadDir;
+    if (!target) throw Error('没有可打开的目录');
+    const child = openFolderImpl('explorer.exe', filepath ? ['/select,', filepath] : [target], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    child.unref?.();
+    return {opened: true, target};
+  }
+
+  async function retryDownload(id) {
+    const row = downloadHistory.find(item => item.id === String(id));
+    if (!row) throw Error('下载记录不存在');
+    if (row.preferKind === 'audio' || Number.isInteger(row.preferRes)) {
+      enqueueVideos({
+        items: [{url: row.url, title: row.title}],
+        preferRes: row.preferKind === 'audio' ? 0 : row.preferRes,
+        preferKind: row.preferKind || 'video',
+      });
+      return view();
+    }
+    await startVideo({url: row.url, download: true, optionIndex: row.optionIndex, needsFfmpeg: row.needsFfmpeg});
+    return view();
   }
 
   async function setCookieBrowser(browser) {
@@ -593,6 +744,7 @@ export function createLinkdownService({
 
   async function start() {
     await readSettings();
+    await readHistory();
     panInfo = await pan.start();
   }
 
@@ -604,6 +756,11 @@ export function createLinkdownService({
         downloadDir: settings.downloadDir,
         filenameTemplate: settings.filenameTemplate,
         codecPreference: settings.codecPreference,
+        subfolder: settings.subfolder,
+        saveCover: settings.saveCover,
+        embedCover: settings.embedCover,
+        saveSubs: settings.saveSubs,
+        subLangs: settings.subLangs,
         proxy: settings.proxy,
         connections: settings.connections,
         fragmentThreads: settings.fragmentThreads,
@@ -612,6 +769,7 @@ export function createLinkdownService({
       },
       task: publicTask(latestTask),
       videoQueue: videoQueueView(),
+      history: downloadHistory.slice(0, 100).map(row => ({...row})),
       dialog: {pending: dialogPending, error: dialogError},
       runtime: {
         installing: availability ? availability.installing : false,
@@ -791,6 +949,11 @@ export function createLinkdownService({
       proxy: settings.proxy,
       connections: settings.connections,
       fragmentThreads: settings.fragmentThreads,
+      subfolder: settings.subfolder,
+      saveCover: settings.saveCover,
+      embedCover: settings.embedCover,
+      saveSubs: settings.saveSubs,
+      subLangs: settings.subLangs,
       preferRes: task.preferRes,
       preferKind: task.preferKind,
       // 明确需要 ffmpeg 却拿不到目录时（含安装器没有下载能力），让 link-core 拒绝合并，
@@ -807,6 +970,7 @@ export function createLinkdownService({
     } catch (error) {
       task.state = 'error';
       task.error = error.message || '视频核心启动失败';
+      recordDownload(task);
       activeChild = null;
       if (activeTask === task) activeTask = null;
       pumpVideoQueue();
@@ -829,6 +993,7 @@ export function createLinkdownService({
       if (task.state === 'cancelled' || activeChild !== child) return;
       task.state = 'error';
       task.error = error.message || '视频核心启动失败';
+      recordDownload(task);
       activeChild = null;
       if (activeTask === task) activeTask = null;
       pumpVideoQueue();
@@ -851,6 +1016,7 @@ export function createLinkdownService({
       }
       activeChild = null;
       if (activeTask === task) activeTask = null;
+      recordDownload(task);
       pumpVideoQueue();
     });
   }
@@ -874,6 +1040,7 @@ export function createLinkdownService({
       }
       task.state = 'error';
       task.error = error.message || '视频合并组件准备失败';
+      recordDownload(task);
       if (activeTask === task) activeTask = null;
       pumpVideoQueue();
       return;
@@ -973,6 +1140,7 @@ export function createLinkdownService({
     } catch (error) {
       task.state = 'error';
       task.error = error.message || '视频核心准备失败';
+      recordDownload(task);
       if (activeTask === task) activeTask = null;
       pumpVideoQueue();
       throw error;
@@ -1073,6 +1241,8 @@ export function createLinkdownService({
     startVideo,
     enqueueVideos,
     retryVideo,
+    openHistoryFolder,
+    retryDownload,
     cancel,
     needsFfmpeg: option => optionNeedsFfmpeg(option),
     runtimeEnsure: (options = {}) => (availability ? availability.ensure(options) : Promise.resolve({state: 'skipped', reason: 'runtime-unavailable', fallback: true})),
