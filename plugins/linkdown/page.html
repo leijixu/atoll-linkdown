@@ -40,7 +40,7 @@
       <section class="card">
         <label class="label" for="input">链接或分享文案</label>
         <textarea id="input" rows="4" placeholder="粘贴视频、B站/YouTube 列表或网盘分享链接"></textarea>
-        <p class="muted list-hint">支持 B站合集/分P、收藏夹/UP主主页/系列/我的收藏夹/稍后再看，以及 YouTube 播放列表。</p>
+        <p class="muted list-hint">支持 B站合集/分P、收藏夹/UP主主页/系列/我的收藏夹/稍后再看，以及 YouTube 频道（Videos/Shorts/Streams/Playlists）和播放列表。</p>
         <div class="row">
           <button id="detect" class="primary">识别链接</button>
           <button id="parse">解析视频</button>
@@ -51,6 +51,7 @@
           <span class="muted">列表快捷入口：</span>
           <button id="my-favorites">我的收藏夹</button>
           <button id="watch-later">稍后再看</button>
+          <button id="youtube-channel">YouTube 频道</button>
           <button id="youtube-playlist">YouTube 播放列表</button>
         </div>
         <p id="error" class="error" role="alert"></p>
@@ -60,6 +61,7 @@
         <h2 id="collection-heading">选集</h2>
         <p id="collection-title" class="muted"></p>
         <div class="collection-toolbar">
+          <button id="collection-back" class="hidden">← 返回频道列表</button>
           <button id="collection-all">全选</button>
           <button id="collection-none">清空</button>
           <label id="collection-source-label" class="label hidden" for="collection-source">列表来源</label>

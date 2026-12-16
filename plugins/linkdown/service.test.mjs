@@ -734,3 +734,82 @@ test('burnDanmaku forces ffmpeg runtime requirement for downloads', async () => 
     fs.rmSync(data, {recursive: true, force: true});
   }
 });
+
+test('link-core 解析失败只带 message 时把真实原因透传给任务', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-error-message-'));
+  const child = makeChild();
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: () => child,
+    });
+    await service.startVideo({url: 'https://example.com/broken.mp4', download: false});
+    await waitFor(() => service.view().task?.state === 'running', '解析任务未启动');
+    // link_core 的解析失败只写 message（无 error 字段），退出码非 0。
+    finishChild(child, {ok: false, message: '该视频是私享或需要登录', raw: 'ERROR: private'}, 1);
+    await waitFor(() => service.view().task?.state === 'error', '任务未进入错误态');
+    assert.equal(service.view().task.error, '该视频是私享或需要登录');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('link-core 同时带 error 与 message 时优先用 error 字段', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-error-field-'));
+  const child = makeChild();
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: () => child,
+    });
+    await service.startVideo({url: 'https://example.com/broken.mp4', download: false});
+    await waitFor(() => service.view().task?.state === 'running', '解析任务未启动');
+    finishChild(child, {ok: false, error: '顶层错误', message: '底层消息'}, 1);
+    await waitFor(() => service.view().task?.state === 'error', '任务未进入错误态');
+    assert.equal(service.view().task.error, '顶层错误');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('YouTube 频道来源切换把 yt:<tab> 传给 link-core', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-yt-source-'));
+  const spawns = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.startVideo({
+      url: 'https://www.youtube.com/@YouTube',
+      download: false,
+      listSource: 'yt:shorts',
+    });
+    await waitFor(() => spawns.length === 1, '频道来源切换任务未启动');
+    const index = spawns[0].args.indexOf('--list-source');
+    assert.ok(index > 0);
+    assert.equal(spawns[0].args[index + 1], 'yt:shorts');
+    assert.equal(spawns[0].args[spawns[0].args.indexOf('--url') + 1], 'https://www.youtube.com/@YouTube');
+    finishChild(spawns[0].child, {
+      ok: true,
+      expand: {kind: '频道视频', platform: 'YouTube', source: 'yt:shorts', sources: [], entries: []},
+    });
+    await waitFor(() => service.view().task?.state === 'done', '频道切换任务未完成');
+    assert.equal(service.view().task.result.expand.source, 'yt:shorts');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});

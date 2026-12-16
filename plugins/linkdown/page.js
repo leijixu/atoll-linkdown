@@ -4,6 +4,8 @@ const state = {
   video: null,
   expand: null,
   expandKey: '',
+  collectionReturn: null,
+  expandPinned: false,
   collectionSelected: new Set(),
   task: null,
   videoQueue: [],
@@ -113,8 +115,11 @@ function renderCollection() {
   if (!expand) return;
   const entries = Array.isArray(expand.entries) ? expand.entries : [];
   const sources = Array.isArray(expand.sources) ? expand.sources : [];
-  const heading = expand.platform === 'YouTube' ? 'YouTube 播放列表' : (expand.kind || '选集');
-  $('collection-heading').textContent = `${heading} · ${entries.length} 集`;
+  const nested = expand.nested === true;
+  const heading = expand.platform === 'YouTube'
+    ? (expand.kind === '频道视频' ? 'YouTube 频道' : expand.kind === '频道播放列表' ? 'YouTube 频道播放列表' : 'YouTube 播放列表')
+    : (expand.kind || '选集');
+  $('collection-heading').textContent = `${heading} · ${entries.length} ${nested ? '个' : '集'}`;
   $('collection-title').textContent = expand.title || state.expand.url || '';
   $('collection-source-label').classList.toggle('hidden', sources.length <= 1);
   $('collection-source').classList.toggle('hidden', sources.length <= 1);
@@ -123,6 +128,18 @@ function renderCollection() {
       `<option value="${esc(source.key || '')}">${esc(source.label || source.title || source.kind || source.key || '')}</option>`,
     ).join('');
     $('collection-source').value = expand.source || sources[0]?.key || '';
+  }
+  $('collection-back').classList.toggle('hidden', !state.collectionReturn);
+  // 频道 Playlists 子页的条目是「播放列表」而不是视频：不直接下载，改为点「打开」进入该列表再选集。
+  $('collection-all').classList.toggle('hidden', nested);
+  $('collection-none').classList.toggle('hidden', nested);
+  $('collection-download').classList.toggle('hidden', nested);
+  if (nested) {
+    $('collection-entries').innerHTML = entries.map((entry, index) =>
+      `<div class="entry"><span>${esc(entry.title || entry.url)}</span><button type="button" data-open-playlist="${index}">打开</button></div>`,
+    ).join('') || '<p class="muted">这个频道没有可用的播放列表。</p>';
+    $('collection-status').textContent = '选择一个播放列表打开后再选集下载。';
+    return;
   }
   $('collection-entries').innerHTML = entries.map((entry, index) => {
     const checked = state.collectionSelected.has(index) ? 'checked' : '';
@@ -311,18 +328,22 @@ async function refresh() {
     state.runtime = {state: 'unavailable', error: reason.message || 'runtime 状态读取失败', installation: {state: 'idle'}};
   }
   if (state.task?.state === 'done' && state.task.kind === 'video-parse') {
-    if (state.task.result?.options) {
-      state.video = {url: state.task.url, result: state.task.result};
-      if (state.task.result.collection) {
-        setExpand(state.task.url, state.task.result.collection);
-      } else {
-        state.expand = null;
-        state.expandKey = '';
-        state.collectionSelected = new Set();
+    // expandPinned：用户从「频道 Playlists → 打开某列表」点「返回」后，禁止下一次后台刷新
+    // 用已完成的子列表解析结果把视图重新拉回子列表（后台 Mega/ffmpeg/设置变更都可能触发刷新）。
+    if (!state.expandPinned) {
+      if (state.task.result?.options) {
+        state.video = {url: state.task.url, result: state.task.result};
+        if (state.task.result.collection) {
+          setExpand(state.task.url, state.task.result.collection);
+        } else {
+          state.expand = null;
+          state.expandKey = '';
+          state.collectionSelected = new Set();
+        }
+      } else if (state.task.result?.expand) {
+        setExpand(state.task.url, state.task.result.expand);
+        state.video = null;
       }
-    } else if (state.task.result?.expand) {
-      setExpand(state.task.url, state.task.result.expand);
-      state.video = null;
     }
   }
   try {
@@ -389,7 +410,9 @@ async function openShare(index) {
   }
 }
 
-async function startVideo(url, download = false, optionIndex = null, needsFfmpeg = false) {
+async function startVideo(url, download = false, optionIndex = null, needsFfmpeg = false, keepCollectionReturn = false) {
+  if (!keepCollectionReturn) state.collectionReturn = null;
+  state.expandPinned = false;
   error('');
   try {
     const row = await call('linkdown.startVideo', {url, download, optionIndex, needsFfmpeg: needsFfmpeg === true});
@@ -504,6 +527,8 @@ async function loadMyFavorites() {
     const row = await call('linkdown.myFavorites');
     state.expand = null;
     state.expandKey = '';
+    state.collectionReturn = null;
+    state.expandPinned = false;
     state.collectionSelected = new Set();
     state.video = null;
     state.task = {
@@ -617,6 +642,17 @@ $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
 $('my-favorites').onclick = loadMyFavorites;
 $('watch-later').onclick = () => startVideo('https://www.bilibili.com/list/watchlater', false);
+$('youtube-channel').onclick = () => {
+  const input = $('input');
+  const value = input.value.trim();
+  error('');
+  if (/youtube\.com\/(?:@[^/?#\s]+|channel\/[^/?#\s]+|c\/[^/?#\s]+|user\/[^/?#\s]+)/i.test(value)) {
+    startVideo(value, false);
+    return;
+  }
+  input.placeholder = '粘贴 YouTube 频道链接，例如 https://www.youtube.com/@handle 或 https://www.youtube.com/channel/UC...';
+  input.focus();
+};
 $('youtube-playlist').onclick = () => {
   const input = $('input');
   const value = input.value.trim();
@@ -656,9 +692,28 @@ $('collection-entries').onchange = event => {
   else state.collectionSelected.delete(index);
   renderCollection();
 };
+$('collection-entries').onclick = event => {
+  const button = event.target.closest?.('button[data-open-playlist]');
+  if (!button) return;
+  const entry = state.expand?.result?.entries?.[Number(button.dataset.openPlaylist)];
+  if (!entry?.url) return;
+  state.collectionReturn = state.expand;
+  startVideo(entry.url, false, null, false, true);
+};
+$('collection-back').onclick = () => {
+  if (!state.collectionReturn) return;
+  state.expand = state.collectionReturn;
+  state.collectionReturn = null;
+  state.expandPinned = true;
+  state.collectionSelected = new Set();
+  error('');
+  render();
+};
 $('collection-source').onchange = async event => {
   if (!state.expand?.url) return;
   const key = event.target.value;
+  state.collectionReturn = null;
+  state.expandPinned = false;
   error('');
   $('collection-status').textContent = '正在读取列表…';
   try {

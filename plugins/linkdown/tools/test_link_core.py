@@ -139,5 +139,76 @@ class DownloadOptionTests(unittest.TestCase):
         self.assertEqual(option.convert, "")
 
 
+class ErrorPayloadTests(unittest.TestCase):
+    """parse 失败回给上层的结构要同时带 message 和 error，避免服务层只读 error 时把真实原因丢掉。"""
+
+    def test_error_payload_carries_message_and_error(self):
+        payload = LINK_CORE.error_payload("该视频需要登录", "raw line")
+        self.assertEqual(payload["message"], "该视频需要登录")
+        self.assertEqual(payload["error"], "该视频需要登录")
+        self.assertEqual(payload["raw"], "raw line")
+
+    def test_error_payload_truncates_raw(self):
+        payload = LINK_CORE.error_payload("失败", "x" * 2000)
+        self.assertEqual(len(payload["raw"]), 1000)
+        self.assertEqual(payload["error"], "失败")
+
+
+class YouTubeChannelTests(unittest.TestCase):
+    def test_handle_root_and_tabs(self):
+        self.assertEqual(
+            LINK_CORE.parse_youtube_channel("https://www.youtube.com/@YouTube"),
+            {"base": "https://www.youtube.com/@YouTube", "tab": ""},
+        )
+        self.assertEqual(
+            LINK_CORE.parse_youtube_channel("https://www.youtube.com/@YouTube/videos"),
+            {"base": "https://www.youtube.com/@YouTube", "tab": "videos"},
+        )
+        self.assertEqual(
+            LINK_CORE.parse_youtube_channel("https://m.youtube.com/@handle/shorts?si=abc"),
+            {"base": "https://www.youtube.com/@handle", "tab": "shorts"},
+        )
+
+    def test_channel_c_user_forms(self):
+        self.assertEqual(
+            LINK_CORE.parse_youtube_channel("https://www.youtube.com/channel/UCabc123/streams"),
+            {"base": "https://www.youtube.com/channel/UCabc123", "tab": "streams"},
+        )
+        self.assertEqual(
+            LINK_CORE.parse_youtube_channel("https://www.youtube.com/c/SomeName/playlists"),
+            {"base": "https://www.youtube.com/c/SomeName", "tab": "playlists"},
+        )
+        self.assertEqual(
+            LINK_CORE.parse_youtube_channel("https://www.youtube.com/user/oldname/"),
+            {"base": "https://www.youtube.com/user/oldname", "tab": ""},
+        )
+
+    def test_non_channel_urls_are_ignored(self):
+        self.assertIsNone(LINK_CORE.parse_youtube_channel("https://www.youtube.com/watch?v=abc"))
+        self.assertIsNone(LINK_CORE.parse_youtube_channel("https://www.youtube.com/playlist?list=PL1"))
+        self.assertIsNone(LINK_CORE.parse_youtube_channel("https://example.com/@foo"))
+        self.assertIsNone(LINK_CORE.parse_youtube_channel("https://www.youtube.com/@han dle"))
+        self.assertIsNone(LINK_CORE.parse_youtube_channel(""))
+
+    def test_resolve_tab_defaults_and_override(self):
+        root = {"base": "https://www.youtube.com/@x", "tab": ""}
+        shorts = {"base": "https://www.youtube.com/@x", "tab": "shorts"}
+        self.assertEqual(LINK_CORE.resolve_youtube_tab(root, ""), "videos")
+        self.assertEqual(LINK_CORE.resolve_youtube_tab(shorts, ""), "shorts")
+        self.assertEqual(LINK_CORE.resolve_youtube_tab(root, "yt:streams"), "streams")
+        self.assertEqual(LINK_CORE.resolve_youtube_tab(shorts, "yt:playlists"), "playlists")
+        self.assertEqual(LINK_CORE.resolve_youtube_tab(root, "yt:bogus"), "videos")
+        # B站来源 key 不会误伤频道：不认识的 list-source 退回频道自身子页/默认。
+        self.assertEqual(LINK_CORE.resolve_youtube_tab(shorts, "fav:123"), "shorts")
+
+    def test_channel_sources_shape(self):
+        sources = LINK_CORE.youtube_channel_sources("shorts")
+        self.assertEqual([s["key"] for s in sources], ["yt:videos", "yt:shorts", "yt:streams", "yt:playlists"])
+        self.assertEqual([s["label"] for s in sources], ["Videos", "Shorts", "Streams", "Playlists"])
+        current = [s for s in sources if s["current"]]
+        self.assertEqual(len(current), 1)
+        self.assertEqual(current[0]["key"], "yt:shorts")
+
+
 if __name__ == "__main__":
     unittest.main()

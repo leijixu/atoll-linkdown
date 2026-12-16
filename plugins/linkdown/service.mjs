@@ -1183,7 +1183,7 @@ export function createLinkdownService({
         task.result = row;
       } else {
         task.state = 'error';
-        task.error = row?.error || row?.download?.error || `视频核心退出 ${code}`;
+        task.error = row?.error || row?.download?.error || row?.message || row?.download?.message || `视频核心退出 ${code}`;
         if (task.ffmpeg?.fallback) task.error = `${task.ffmpeg.note} ${task.error}`.trim();
       }
       activeChild = null;

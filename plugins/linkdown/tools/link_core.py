@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -65,6 +66,45 @@ def normalize_proxy(value):
     if not proxy.lower().startswith(PROXY_SCHEMES):
         raise ValueError("代理只支持 http/https/socks5/socks5h")
     return proxy
+
+
+def error_payload(message, raw):
+    """解析失败时回给上层的结构：message 是给人看的真实原因，error 兼容旧读取方；raw 截断到 1000 字符。"""
+    text = "" if message is None else str(message)
+    return {"message": text, "error": text, "raw": (raw or "")[:1000]}
+
+
+YT_CHANNEL_RE = re.compile(
+    r"^https?://(?:www\.|m\.)?youtube\.com/"
+    r"(?P<kind>@[^/?#\s]+|channel/[^/?#\s]+|c/[^/?#\s]+|user/[^/?#\s]+)"
+    r"(?:/(?P<tab>videos|shorts|streams|playlists))?/?(?:[?#].*)?$",
+    re.I,
+)
+YT_TABS = (("videos", "Videos"), ("shorts", "Shorts"), ("streams", "Streams"), ("playlists", "Playlists"))
+YT_TAB_KEYS = tuple(tab for tab, _ in YT_TABS)
+
+
+def parse_youtube_channel(url):
+    """识别 YouTube 频道 URL：@handle / channel/UC… / c/… / user/…，带可选的 /videos /shorts /streams /playlists 子页。"""
+    match = YT_CHANNEL_RE.match((url or "").strip())
+    if not match:
+        return None
+    return {"base": "https://www.youtube.com/" + match.group("kind"), "tab": (match.group("tab") or "").lower()}
+
+
+def youtube_channel_sources(current_tab):
+    """频道来源切换项：Videos / Shorts / Streams / Playlists；key 用 yt:<tab>，由上层原样回传。"""
+    return [
+        {"key": "yt:" + tab, "kind": label, "label": label, "title": label, "current": tab == current_tab}
+        for tab, label in YT_TABS
+    ]
+
+
+def resolve_youtube_tab(channel, list_source):
+    """根据 --list-source（yt:<tab>）或频道自身子页决定要解析的子页，默认 videos。"""
+    requested = list_source[3:] if str(list_source or "").startswith("yt:") else ""
+    tab = requested or (channel.get("tab") or "")
+    return tab if tab in YT_TAB_KEYS else "videos"
 
 
 def bili_status():
@@ -271,6 +311,15 @@ def main():
         print(json.dumps({"ok": True, "expand": col}, ensure_ascii=False), flush=True)
         os._exit(0)
 
+    # YouTube 频道：把根地址/@handle/channel/c 落到具体子页（默认 /videos），
+    # 这样 yt-dlp 拿到的是「视频列表」而不是会被二次展开成嵌套播放列表的频道根。
+    # 来源切换（Videos/Shorts/Streams/Playlists）通过 --list-source yt:<tab> 传回，同样改写成对应子页地址再解析。
+    yt_channel = parse_youtube_channel(args.url) if args.url else None
+    if yt_channel:
+        tab = resolve_youtube_tab(yt_channel, args.list_source)
+        yt_channel["resolved_tab"] = tab
+        args.url = f'{yt_channel["base"]}/{tab}'
+
     def log(level, message):
         print(f"[{level}] {message}", file=sys.stderr, flush=True)
 
@@ -284,16 +333,17 @@ def main():
         done.set()
 
     def error(url, message, raw):
-        box["error"] = {"message": message, "raw": raw[:1000]}
+        box["error"] = error_payload(message, raw)
         done.set()
 
     def expand(url, collection):
-        if args.list_source:
+        # B站来源切换交给 bili_lists；YouTube 频道的 yt:<tab> 已在上面改写成具体子页地址，不在这里处理。
+        if args.list_source and not args.list_source.startswith("yt:"):
             from app import bili_lists
             try:
                 bili_lists.switch(collection, args.list_source, proxy=settings.proxy)
             except Exception as error:  # noqa: BLE001 - 列表接口失败要回到页面
-                box["error"] = {"message": str(error), "raw": ""}
+                box["error"] = error_payload(error, "")
                 done.set()
                 return
         box["expand"] = collection
@@ -312,7 +362,19 @@ def main():
         sys.stdout.flush()
         os._exit(1)
     if "expand" in box:
-        print(json.dumps({"ok": True, "expand": box["expand"]}, ensure_ascii=False))
+        col = box["expand"]
+        if yt_channel:
+            tab = yt_channel["resolved_tab"]
+            col["platform"] = "YouTube"
+            col["source"] = "yt:" + tab
+            col["sources"] = youtube_channel_sources(tab)
+            if tab == "playlists":
+                # Playlists 子页的条目本身是播放列表（不是视频），标记 nested 让页面用「打开」而不是直接下载。
+                col["kind"] = "频道播放列表"
+                col["nested"] = True
+            else:
+                col["kind"] = "频道视频"
+        print(json.dumps({"ok": True, "expand": col}, ensure_ascii=False))
         sys.stdout.flush()
         os._exit(0)
 
