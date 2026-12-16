@@ -1,6 +1,6 @@
 # Atoll Linkdown
 
-第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.4.0` npm 包，不是 Atoll 官方插件。
+第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.4.1` npm 包，不是 Atoll 官方插件。
 
 ## 上游与归属
 
@@ -30,11 +30,12 @@
 - `0.2.9`：改为单顶层页——插件清单只保留 `main`（链接下载），设置作为链接下载页内的子视图；页头「设置」和 B 站卡片「打开设置」进入设置视图，设置页「返回」真正关闭设置视图并恢复主视图。发布 tarball `36,898,183 B`，SHA-256 `a5a6f2b60835900279a430d17888e455b143a705e54763860637b946452c54c7`。
 - `0.3.0`：B 站合集/分P选集 + 顺序下载队列；下载记录持久化、打开所在目录、重新下载/重试；设置页新增自动分文件夹（平台/平台+作者）、保存封面、封面写入视频、保存字幕和字幕语言。发布 tarball `36,904,115 B`，SHA-256 `a3ac1dfd85e1048e6ba566c4379aa166ebbafff1608e33305cc2764d8ca96b0f`。
 - `0.4.0`：队列持久化与重启恢复（待继续/继续队列）、下载实时进度/速度/剩余时间；新增 B 站收藏夹、UP 主主页、合集/系列列表入口，多来源可切换。发布 tarball `36,903,423 B`，SHA-256 `e5f316c387d5e174dfb1f0816311f96f814a6f1f7f652108d72145d415dfc4e9`。
+- `0.4.1`：队列暂停/继续与断点续传；新增 B 站「我的收藏夹」「稍后再看」入口；设置页新增保存弹幕（ASS），并修复封面/字幕实际不落盘的问题。发布 tarball `36,907,956 B`，SHA-256 `f8d6c5b8fe62e1efc16bbd5ac7c4ec03e85dbaf71adfebfc7b09675df2fd5db6`。
 - npm 候选包不包含 ffmpeg，只用于验证分发和安装链路。需要音视频合并、剪辑或转码的视频下载仍依赖后续的首装 runtime；方案见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
 隔离宿主验收使用 [`docs/testing/atoll-thirdparty-npm.md`](docs/testing/atoll-thirdparty-npm.md)，不要对真实 `.atoll` home 手工改配置。第三方插件没有官方 catalog 的自动更新保证。
 
-验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)、[`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)、[`docs/releases/0.2.8.md`](docs/releases/0.2.8.md)、[`docs/releases/0.2.9.md`](docs/releases/0.2.9.md)、[`docs/releases/0.3.0.md`](docs/releases/0.3.0.md) 和 [`docs/releases/0.4.0.md`](docs/releases/0.4.0.md)。
+验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)、[`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)、[`docs/releases/0.2.8.md`](docs/releases/0.2.8.md)、[`docs/releases/0.2.9.md`](docs/releases/0.2.9.md)、[`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)、[`docs/releases/0.4.0.md`](docs/releases/0.4.0.md) 和 [`docs/releases/0.4.1.md`](docs/releases/0.4.1.md)。
 
 ffmpeg runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 查询、`linkdown.runtimeInstall` 后台安装任务和 `link-core --ffmpeg-dir` 已经实现。插件页会显示 runtime 状态、体积、下载进度和错误重试；不会在解析、Mega 或启动时自动下载。公共 runtime 资产和完整对应源码已在 `v0.2.1` 发布并完成公网下载验收。当前实现与测试入口见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
@@ -61,9 +62,9 @@ node tools\verify-release.mjs --dist G:\codex\atoll-linkdown-release\dist
 
 # 3. 无 ffmpeg 的 npm 候选包
 node tools\build-npm-candidate.mjs `
-  --out G:\codex\atoll-linkdown-npm-candidate-v0.4.0 `
+  --out G:\codex\atoll-linkdown-npm-candidate-v0.4.1 `
   --linkdown plugins\linkdown\service `
-  --version 0.4.0
+  --version 0.4.1
 ```
 
 完整包内包含 `linkdown.atoll-plugin`、`stable.json` 和 `SHA256SUMS.txt`。npm 候选包是 Atoll 第三方通道要求的 `package/plugin.json` 结构，并在打包后自动校验清单、摘要和“无 ffmpeg”约束。sidecar 二进制不进入 git。
