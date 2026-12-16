@@ -41,6 +41,9 @@ button:disabled { opacity: .5; cursor: default; }
 .collection-toolbar button { margin: 0; }
 .collection-entries { max-height: 260px; overflow: auto; }
 .entry.current { box-shadow: inset 2px 0 0 var(--dock-accent, #2d6cdf); }
+.queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.queue-head h2 { margin: 0; }
+.queue-head button { margin: 0; }
 .queue-entry, .history-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }
 .queue-entry .queue-title, .history-entry .queue-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-entry .queue-meta, .history-entry .queue-meta { color: var(--dock-muted, #a1a1a6); font-size: 12px; }

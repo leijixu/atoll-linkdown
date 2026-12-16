@@ -132,6 +132,7 @@ export function publicTask(task) {
     optionIndex: Number.isInteger(task.optionIndex) ? task.optionIndex : null,
     preferRes: Number.isInteger(task.preferRes) ? task.preferRes : null,
     preferKind: task.preferKind || '',
+    progress: task.progress ? {...task.progress} : null,
     ffmpeg: task.ffmpeg ? {...task.ffmpeg} : null,
     needsFfmpegByOption: Array.isArray(task.needsFfmpegByOption) ? [...task.needsFfmpegByOption] : null,
   };
@@ -407,6 +408,8 @@ export function createLinkdownService({
   let videoQueue = [];
   let batchTaskIds = [];
   let nextBatch = 0;
+  let queuePaused = false;
+  let queueWrite = Promise.resolve();
   let panInfo = null;
   let dialogPending = false;
   let dialogError = '';
@@ -583,6 +586,84 @@ export function createLinkdownService({
     return view();
   }
 
+  function queuePayload() {
+    return batchTaskIds
+      .map(id => tasks.get(id))
+      .filter(task => task && ['queued', 'starting', 'running'].includes(task.state))
+      .map(task => ({
+        url: task.url,
+        title: task.title || '',
+        batchId: task.batchId || '',
+        preferRes: task.preferRes,
+        preferKind: task.preferKind || 'video',
+        optionIndex: Number.isInteger(task.optionIndex) ? task.optionIndex : null,
+      }));
+  }
+
+  async function readQueue() {
+    try {
+      let raw = null;
+      if (context.storage?.read) raw = await context.storage.read('config', 'queue.json');
+      else {
+        const file = path.join(dataRoot, 'queue.json');
+        if (fs.existsSync(file)) raw = fs.readFileSync(file, 'utf8');
+      }
+      if (!raw) return;
+      const rows = JSON.parse(raw);
+      if (!Array.isArray(rows)) return;
+      const restoredBatch = `restored-${++nextBatch}`;
+      for (const row of rows) {
+        if (!row || typeof row !== 'object') continue;
+        let url;
+        try {
+          url = validateUrl(row.url);
+        } catch {
+          continue;
+        }
+        const id = ++nextTask;
+        const kind = row.preferKind === 'audio' ? 'audio' : 'video';
+        const task = {
+          id,
+          kind: 'video-download',
+          url,
+          title: String(row.title || url).slice(0, 300),
+          batchId: String(row.batchId || restoredBatch),
+          state: 'queued',
+          error: '',
+          logs: [],
+          result: null,
+          download: true,
+          optionIndex: Number.isInteger(row.optionIndex) ? row.optionIndex : null,
+          preferRes: Number.isInteger(row.preferRes) ? row.preferRes : 0,
+          preferKind: kind,
+          interrupted: true,
+          ffmpeg: {required: kind !== 'audio', state: 'queued', fallback: false, reason: 'restored', note: ''},
+        };
+        tasks.set(id, task);
+        videoQueue.push(id);
+        batchTaskIds.push(id);
+        if (!latestTask) latestTask = task;
+      }
+      if (videoQueue.length) queuePaused = true;
+    } catch {
+      // 队列文件损坏时按空队列启动，历史记录不受影响。
+    }
+  }
+
+  function persistQueue() {
+    const text = JSON.stringify(queuePayload());
+    const write = () => context.storage?.write
+      ? context.storage.write('config', 'queue.json', text)
+      : fs.promises.writeFile(path.join(dataRoot, 'queue.json'), text);
+    queueWrite = queueWrite.then(write, write).catch(() => {});
+  }
+
+  function resumeQueue() {
+    queuePaused = false;
+    pumpVideoQueue();
+    return view();
+  }
+
   async function setCookieBrowser(browser) {
     const value = String(browser ?? '').trim().toLowerCase();
     if (value && !BROWSER_COOKIE_SOURCES.has(value)) throw Error('不支持的浏览器 Cookie 来源');
@@ -745,6 +826,7 @@ export function createLinkdownService({
   async function start() {
     await readSettings();
     await readHistory();
+    await readQueue();
     panInfo = await pan.start();
   }
 
@@ -769,6 +851,7 @@ export function createLinkdownService({
       },
       task: publicTask(latestTask),
       videoQueue: videoQueueView(),
+      queuePaused,
       history: downloadHistory.slice(0, 100).map(row => ({...row})),
       dialog: {pending: dialogPending, error: dialogError},
       runtime: {
@@ -971,6 +1054,7 @@ export function createLinkdownService({
       task.state = 'error';
       task.error = error.message || '视频核心启动失败';
       recordDownload(task);
+      persistQueue();
       activeChild = null;
       if (activeTask === task) activeTask = null;
       pumpVideoQueue();
@@ -979,10 +1063,42 @@ export function createLinkdownService({
     activeChild = child;
     activeTask = task;
     task.state = 'running';
+    persistQueue();
     let stdout = '';
+    let lastRow = null;
+    const handleLine = line => {
+      const row = parseJsonLine(line);
+      if (!row) return;
+      if (row.event === 'progress') {
+        const downloaded = Number(row.downloaded) || 0;
+        const total = Number(row.total) || 0;
+        const rawProgress = Number(row.progress);
+        const progress = Number.isFinite(rawProgress)
+          ? rawProgress
+          : total > 0
+            ? downloaded / total
+            : 0;
+        task.progress = {
+          status: row.status || '',
+          stage: row.stage || '',
+          progress: Math.max(0, Math.min(1, progress)),
+          downloaded,
+          total,
+          speed: Number(row.speed) || 0,
+          eta: Number.isFinite(Number(row.eta)) ? Number(row.eta) : null,
+          filepath: row.filepath || '',
+          updatedAt: new Date(now()).toISOString(),
+        };
+        return;
+      }
+      lastRow = row;
+    };
     child.stdout.on('data', chunk => {
       stdout += chunk;
-      if (stdout.length > 2 * 1024 * 1024) stdout = stdout.slice(-1024 * 1024);
+      const lines = stdout.split(/\r?\n/);
+      stdout = lines.pop();
+      for (const line of lines) handleLine(line);
+      if (stdout.length > 1024 * 1024) stdout = stdout.slice(-512 * 1024);
     });
     child.stderr.on('data', chunk => {
       const text = String(chunk).trim();
@@ -994,13 +1110,14 @@ export function createLinkdownService({
       task.state = 'error';
       task.error = error.message || '视频核心启动失败';
       recordDownload(task);
+      persistQueue();
       activeChild = null;
       if (activeTask === task) activeTask = null;
       pumpVideoQueue();
     });
     child.on('exit', code => {
       if (task.state === 'cancelled' || activeChild !== child) return;
-      const row = parseJsonLine(stdout);
+      const row = lastRow || parseJsonLine(stdout);
       if (!task.download && row?.ok && Array.isArray(row.options)) {
         // 解析完成后提前算出“选哪档要合并”，让页面在点下载前就知道会不会触发 runtime。
         lastParsed = {url: task.url, options: row.options};
@@ -1017,6 +1134,7 @@ export function createLinkdownService({
       activeChild = null;
       if (activeTask === task) activeTask = null;
       recordDownload(task);
+      persistQueue();
       pumpVideoQueue();
     });
   }
@@ -1025,6 +1143,7 @@ export function createLinkdownService({
     const token = (task.runToken || 0) + 1;
     task.runToken = token;
     task.state = 'starting';
+    task.progress = null;
     task.ffmpeg = {...task.ffmpeg, state: 'starting', reason: 'runtime'};
     activeTask = task;
     const required = task.preferKind !== 'audio';
@@ -1041,6 +1160,7 @@ export function createLinkdownService({
       task.state = 'error';
       task.error = error.message || '视频合并组件准备失败';
       recordDownload(task);
+      persistQueue();
       if (activeTask === task) activeTask = null;
       pumpVideoQueue();
       return;
@@ -1056,6 +1176,7 @@ export function createLinkdownService({
   }
 
   function pumpVideoQueue() {
+    if (queuePaused) return;
     if (taskIsActive(activeTask)) return;
     while (videoQueue.length) {
       const id = videoQueue.shift();
@@ -1107,8 +1228,10 @@ export function createLinkdownService({
       if (!firstTask) firstTask = task;
     }
     if (!taskIsActive(activeTask)) latestTask = firstTask;
+    queuePaused = false;
     pumpVideoQueue();
-    return {ids, task: publicTask(latestTask), videoQueue: videoQueueView()};
+    persistQueue();
+    return {ids, task: publicTask(latestTask), videoQueue: videoQueueView(), queuePaused};
   }
 
   async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null}) {
@@ -1141,6 +1264,7 @@ export function createLinkdownService({
       task.state = 'error';
       task.error = error.message || '视频核心准备失败';
       recordDownload(task);
+      persistQueue();
       if (activeTask === task) activeTask = null;
       pumpVideoQueue();
       throw error;
@@ -1173,6 +1297,7 @@ export function createLinkdownService({
     if (task.state === 'queued') {
       task.state = 'cancelled';
       videoQueue = videoQueue.filter(item => item !== task.id);
+      persistQueue();
       return view();
     }
     if ((task.state === 'starting' || task.state === 'running') && activeTask === task) {
@@ -1182,6 +1307,7 @@ export function createLinkdownService({
         activeChild = null;
       }
       activeTask = null;
+      persistQueue();
       pumpVideoQueue();
     }
     return view();
@@ -1190,6 +1316,8 @@ export function createLinkdownService({
   async function stop() {
     if (biliLoginChild) biliLoginChild.kill();
     cleanupBiliLogin();
+    persistQueue();
+    await queueWrite;
     for (const id of videoQueue) {
       const task = tasks.get(id);
       if (task) task.state = 'cancelled';
@@ -1213,9 +1341,12 @@ export function createLinkdownService({
     task.error = '';
     task.logs = [];
     task.result = null;
+    task.progress = null;
     task.ffmpeg = {...task.ffmpeg, state: 'queued', fallback: false, reason: 'queued', note: ''};
     if (!videoQueue.includes(task.id)) videoQueue.push(task.id);
     if (!taskIsActive(activeTask)) latestTask = task;
+    queuePaused = false;
+    persistQueue();
     pumpVideoQueue();
     return view();
   }
@@ -1241,6 +1372,7 @@ export function createLinkdownService({
     startVideo,
     enqueueVideos,
     retryVideo,
+    resumeQueue,
     openHistoryFolder,
     retryDownload,
     cancel,

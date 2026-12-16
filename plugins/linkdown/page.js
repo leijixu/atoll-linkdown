@@ -7,6 +7,7 @@ const state = {
   collectionSelected: new Set(),
   task: null,
   videoQueue: [],
+  queuePaused: false,
   history: [],
   panTasks: [],
   settings: null,
@@ -134,16 +135,23 @@ function renderQueue() {
   };
   const done = queue.filter(task => task.state === 'done').length;
   $('queue-count').textContent = `${done}/${queue.length} 完成`;
+  $('queue-resume').classList.toggle('hidden', !state.queuePaused || !queue.some(task => task.state === 'queued'));
   $('queue-entries').innerHTML = queue.map(task => {
     const download = task.result?.download;
+    const live = task.progress || {};
+    const total = Number(live.total) || Number(download?.total) || 0;
+    const downloaded = Number(live.downloaded) || Number(download?.downloaded) || 0;
     const pct = task.state === 'done'
       ? 100
-      : download?.total
-        ? Math.max(0, Math.min(100, Math.round(download.downloaded / download.total * 100)))
-        : 0;
+      : total > 0
+        ? Math.max(0, Math.min(100, Math.round(downloaded / total * 100)))
+        : Math.max(0, Math.min(100, Math.round((Number(live.progress) || 0) * 100)));
     const canCancel = ['queued', 'starting', 'running'].includes(task.state);
     const canRetry = ['error', 'cancelled'].includes(task.state);
     const showProgress = ['running', 'done'].includes(task.state) && (pct > 0 || task.state === 'done');
+    const speed = Number(live.speed) > 0 ? `${bytes(live.speed)}/s` : '';
+    const eta = Number(live.eta) > 0 ? `剩余 ${formatDuration(live.eta)}` : '';
+    const label = task.state === 'queued' && state.queuePaused ? '待继续' : labels[task.state] || task.state;
     const actions = [
       canCancel ? `<button data-queue-action="cancel" data-id="${task.id}">取消</button>` : '',
       canRetry ? `<button data-queue-action="retry" data-id="${task.id}">重试</button>` : '',
@@ -151,7 +159,7 @@ function renderQueue() {
     return `<div class="entry queue-entry">
       <span class="queue-title">${esc(task.title || task.url)}</span>
       <div class="queue-actions">${actions}</div>
-      <span class="queue-meta">${esc(labels[task.state] || task.state)}${pct > 0 ? ` · ${pct}%` : ''}</span>
+      <span class="queue-meta">${esc(label)}${pct > 0 ? ` · ${pct}%` : ''}${speed ? ` · ${esc(speed)}` : ''}${eta ? ` · ${esc(eta)}` : ''}</span>
       ${showProgress ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ''}
       ${task.error ? `<p class="error">${esc(task.error)}</p>` : ''}
     </div>`;
@@ -239,10 +247,15 @@ function render() {
 
   if (state.task) {
     const task = state.task;
-    const pct = task.state === 'done' ? 100 : 0;
-    const progress = task.result?.download
-      ? (task.result.download.total ? Math.round(task.result.download.downloaded / task.result.download.total * 100) : pct)
-      : pct;
+    const live = task.progress || {};
+    const download = task.result?.download;
+    const total = Number(live.total) || Number(download?.total) || 0;
+    const downloaded = Number(live.downloaded) || Number(download?.downloaded) || 0;
+    const progress = task.state === 'done'
+      ? 100
+      : total > 0
+        ? Math.max(0, Math.min(100, Math.round(downloaded / total * 100)))
+        : Math.max(0, Math.min(100, Math.round((Number(live.progress) || 0) * 100)));
     $('task').innerHTML = `
       <div class="task-line"><span>${esc(task.kind === 'video-download' ? '视频下载' : '视频解析')}</span><span>${esc(task.state)}</span></div>
       <div class="progress"><i style="width:${Math.max(0, Math.min(100, progress))}%"></i></div>
@@ -269,6 +282,7 @@ async function refresh() {
   state.dialog = view.dialog;
   state.task = view.task;
   state.videoQueue = Array.isArray(view.videoQueue) ? view.videoQueue : [];
+  state.queuePaused = view.queuePaused === true;
   state.history = Array.isArray(view.history) ? view.history : [];
   try {
     state.runtime = await call('linkdown.runtimeStatus');
@@ -455,6 +469,7 @@ async function downloadCollection() {
     });
     state.videoQueue = Array.isArray(result.videoQueue) ? result.videoQueue : [];
     state.task = result.task || state.task;
+    if (typeof result.queuePaused === 'boolean') state.queuePaused = result.queuePaused;
     render();
     poll();
   } catch (reason) {
@@ -473,6 +488,7 @@ async function handleQueueAction(event) {
       : await call('linkdown.cancel', {id});
     if (Array.isArray(view?.videoQueue)) state.videoQueue = view.videoQueue;
     if (view?.task) state.task = view.task;
+    if (typeof view?.queuePaused === 'boolean') state.queuePaused = view.queuePaused;
     render();
     poll();
   } catch (reason) {
@@ -493,6 +509,7 @@ async function handleHistoryAction(event) {
     const view = await call('linkdown.retryDownload', {id});
     if (Array.isArray(view?.videoQueue)) state.videoQueue = view.videoQueue;
     if (view?.task) state.task = view.task;
+    if (typeof view?.queuePaused === 'boolean') state.queuePaused = view.queuePaused;
     if (Array.isArray(view?.history)) state.history = view.history;
     render();
     poll();
@@ -534,6 +551,19 @@ $('collection-entries').onchange = event => {
 };
 $('collection-download').onclick = downloadCollection;
 $('queue-entries').onclick = handleQueueAction;
+$('queue-resume').onclick = async () => {
+  error('');
+  try {
+    const view = await call('linkdown.resumeQueue');
+    if (Array.isArray(view?.videoQueue)) state.videoQueue = view.videoQueue;
+    if (view?.task) state.task = view.task;
+    if (typeof view?.queuePaused === 'boolean') state.queuePaused = view.queuePaused;
+    render();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
+};
 $('history-entries').onclick = handleHistoryAction;
 $('video-download').onclick = () => {
   const option = document.querySelector('input[name="quality"]:checked');

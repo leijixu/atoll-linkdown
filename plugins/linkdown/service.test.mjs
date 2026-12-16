@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
 import {
   buildVideoArgs,
   createLinkdownService,
@@ -509,6 +510,118 @@ test('download history records completed downloads and retry starts a new task',
       download: {ok: true, filepath, bytes: 1234},
     });
     await waitFor(() => service.view().history.length === 2, '重试历史未写入');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('queue file restores as paused and resume starts the restored task', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-queue-restore-'));
+  const spawns = [];
+  const panChildren = [];
+  try {
+    fs.writeFileSync(path.join(data, 'queue.json'), JSON.stringify([
+      {
+        url: 'https://example.com/restored.mp4',
+        title: 'Restored P1',
+        batchId: 'batch-old',
+        preferKind: 'audio',
+        preferRes: null,
+      },
+    ]));
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      spawnImpl: (exe, args) => {
+        if (exe === 'pan-engine.exe') {
+          const child = new EventEmitter();
+          child.stdout = new PassThrough();
+          child.stderr = new PassThrough();
+          child.stdin = {
+            write(line) {
+              const message = JSON.parse(line);
+              if (message.method === 'shutdown') {
+                child.stdout.write(JSON.stringify({id: message.id, result: {}}) + '\n');
+                setTimeout(() => {
+                  child.exitCode = 0;
+                  child.emit('exit', 0);
+                }, 30);
+              }
+            },
+          };
+          child.exitCode = null;
+          child.kill = () => {
+            child.exitCode = 0;
+            child.emit('exit', 0);
+          };
+          panChildren.push(child);
+          setImmediate(() => child.stdout.write(JSON.stringify({event: 'ready', data: {version: 'test'}}) + '\n'));
+          return child;
+        }
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.start();
+    const restored = service.view();
+    assert.equal(restored.videoQueue.length, 1);
+    assert.equal(restored.videoQueue[0].state, 'queued');
+    assert.equal(restored.queuePaused, true);
+    assert.equal(spawns.length, 0);
+
+    const resumed = service.resumeQueue();
+    assert.equal(resumed.queuePaused, false);
+    await waitFor(() => spawns.length === 1, '恢复任务未启动');
+    finishChild(spawns[0].child, {ok: true, options: [], download: {ok: true}});
+    await waitFor(() => service.view().videoQueue[0].state === 'done', '恢复任务未完成');
+    await service.stop();
+    assert.equal(panChildren.length, 1);
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('link-core progress lines update the public task progress', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-progress-'));
+  const spawns = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.startVideo({url: 'https://example.com/progress.mp4', download: true, optionIndex: 0});
+    await waitFor(() => spawns.length === 1, '进度任务未启动');
+    spawns[0].child.stdout.emit('data', Buffer.from(JSON.stringify({
+      event: 'progress',
+      status: 'running',
+      stage: '',
+      progress: 0.42,
+      downloaded: 420,
+      total: 1000,
+      speed: 100,
+      eta: 6,
+      filepath: '',
+    }) + '\n'));
+    await new Promise(resolve => setImmediate(resolve));
+    const progress = service.view().task.progress;
+    assert.equal(progress.progress, 0.42);
+    assert.equal(progress.downloaded, 420);
+    assert.equal(progress.total, 1000);
+    assert.equal(progress.speed, 100);
+    assert.equal(progress.eta, 6);
+    finishChild(spawns[0].child, {ok: true, options: [], download: {ok: true, filepath: 'x', bytes: 1000}});
+    await new Promise(resolve => setImmediate(resolve));
     await service.stop();
   } finally {
     fs.rmSync(data, {recursive: true, force: true});

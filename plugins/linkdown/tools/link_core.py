@@ -340,16 +340,19 @@ def main():
         updates = []
 
         def on_update(task):
-            updates.append(
-                {
-                    "status": task.status,
-                    "progress": round(task.progress, 3),
-                    "downloaded": task.downloaded,
-                    "total": task.total,
-                    "filepath": task.filepath,
-                    "error": task.error,
-                }
-            )
+            row = {
+                "status": task.status,
+                "stage": task.stage,
+                "progress": round(task.progress, 4),
+                "downloaded": task.downloaded,
+                "total": task.total,
+                "speed": int(task.speed or 0),
+                "eta": task.eta,
+                "filepath": task.filepath,
+                "error": task.error,
+            }
+            updates.append(row)
+            print(json.dumps({"event": "progress", **row}, ensure_ascii=False), flush=True)
 
         manager = core.DownloadManager(lambda: settings, on_update, log)
         task = core.DownloadTask(video, option, settings.download_dir)
