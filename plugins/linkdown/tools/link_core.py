@@ -27,6 +27,7 @@ def parse_args():
     parser.add_argument("--embed-cover", action="store_true")
     parser.add_argument("--save-subs", action="store_true")
     parser.add_argument("--save-danmaku", action="store_true")
+    parser.add_argument("--burn-danmaku", action="store_true")
     parser.add_argument("--sub-langs", choices=("zh_orig", "zh", "all"), default="zh_orig")
     parser.add_argument("--proxy", default="")
     parser.add_argument("--list-source", default="")
@@ -248,8 +249,9 @@ def main():
         settings.cookie_mode = "none"
     settings.save_cover = args.save_cover
     settings.embed_cover = args.embed_cover
-    settings.save_danmaku = args.save_danmaku
-    settings.burn_danmaku = False
+    settings.save_danmaku = args.save_danmaku or args.burn_danmaku
+    settings.burn_danmaku = args.burn_danmaku
+    settings.keep_original = True
     settings.save_subs = args.save_subs
     settings.sub_langs = args.sub_langs
     settings.subfolder = args.subfolder

@@ -9,6 +9,7 @@ const state = {
   videoQueue: [],
   queuePaused: false,
   history: [],
+  historyFilter: 'all',
   panTasks: [],
   settings: null,
   dialog: null,
@@ -112,7 +113,8 @@ function renderCollection() {
   if (!expand) return;
   const entries = Array.isArray(expand.entries) ? expand.entries : [];
   const sources = Array.isArray(expand.sources) ? expand.sources : [];
-  $('collection-heading').textContent = `${expand.kind || '选集'} · ${entries.length} 集`;
+  const heading = expand.platform === 'YouTube' ? 'YouTube 播放列表' : (expand.kind || '选集');
+  $('collection-heading').textContent = `${heading} · ${entries.length} 集`;
   $('collection-title').textContent = expand.title || state.expand.url || '';
   $('collection-source-label').classList.toggle('hidden', sources.length <= 1);
   $('collection-source').classList.toggle('hidden', sources.length <= 1);
@@ -163,6 +165,7 @@ function renderQueue() {
     const speed = Number(live.speed) > 0 ? `${bytes(live.speed)}/s` : '';
     const eta = Number(live.eta) > 0 ? `剩余 ${formatDuration(live.eta)}` : '';
     const label = task.state === 'queued' && state.queuePaused ? '待继续' : labels[task.state] || task.state;
+    const stage = task.state === 'running' && live.stage ? live.stage : '';
     const actions = [
       canPause ? `<button data-queue-action="pause" data-id="${task.id}">暂停</button>` : '',
       canCancel ? `<button data-queue-action="cancel" data-id="${task.id}">取消</button>` : '',
@@ -171,7 +174,7 @@ function renderQueue() {
     return `<div class="entry queue-entry">
       <span class="queue-title">${esc(task.title || task.url)}</span>
       <div class="queue-actions">${actions}</div>
-      <span class="queue-meta">${esc(label)}${pct > 0 ? ` · ${pct}%` : ''}${speed ? ` · ${esc(speed)}` : ''}${eta ? ` · ${esc(eta)}` : ''}</span>
+      <span class="queue-meta">${esc(label)}${stage ? ` · ${esc(stage)}` : ''}${pct > 0 ? ` · ${pct}%` : ''}${speed ? ` · ${esc(speed)}` : ''}${eta ? ` · ${esc(eta)}` : ''}</span>
       ${showProgress ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ''}
       ${task.error ? `<p class="error">${esc(task.error)}</p>` : ''}
     </div>`;
@@ -179,10 +182,13 @@ function renderQueue() {
 }
 
 function renderHistory() {
-  const rows = state.history || [];
-  $('history-card').classList.toggle('hidden', !rows.length);
-  if (!rows.length) return;
-  $('history-count').textContent = `${rows.length} 条`;
+  const all = state.history || [];
+  $('history-card').classList.toggle('hidden', !all.length);
+  if (!all.length) return;
+  const rows = state.historyFilter === 'all'
+    ? all
+    : all.filter(row => row.state === state.historyFilter);
+  $('history-count').textContent = `${rows.length}/${all.length} 条`;
   $('history-entries').innerHTML = rows.map(row => {
     const finished = row.finishedAt ? new Date(row.finishedAt).toLocaleString('zh-CN', {hour12: false}) : '';
     const size = bytes(row.bytes);
@@ -190,12 +196,15 @@ function renderHistory() {
       <span class="queue-title">${esc(row.title || row.url)}</span>
       <div class="queue-actions">
         <button data-history-action="folder" data-id="${esc(row.id)}">打开目录</button>
+        ${row.filepath ? `<button data-history-action="file" data-id="${esc(row.id)}">打开文件</button>` : ''}
+        <button data-history-action="copy" data-id="${esc(row.id)}">复制链接</button>
         <button data-history-action="retry" data-id="${esc(row.id)}">${row.state === 'error' ? '重试' : '重新下载'}</button>
+        <button data-history-action="delete" data-id="${esc(row.id)}">删除</button>
       </div>
       <span class="queue-meta">${row.state === 'done' ? '完成' : '失败'}${size ? ` · ${size}` : ''}${finished ? ` · ${esc(finished)}` : ''}</span>
       ${row.error ? `<p class="error">${esc(row.error)}</p>` : ''}
     </div>`;
-  }).join('');
+  }).join('') || '<p class="muted">没有符合条件的记录。</p>';
 }
 
 async function call(method, params = {}) {
@@ -536,14 +545,59 @@ async function handleQueueAction(event) {
   }
 }
 
+async function copyHistoryLink(id) {
+  const row = (state.history || []).find(item => item.id === String(id));
+  if (!row?.url) return;
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(row.url);
+      copied = true;
+    }
+  } catch {}
+  if (!copied) {
+    const area = document.createElement('textarea');
+    area.value = row.url;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    copied = document.execCommand('copy');
+    area.remove();
+  }
+  if (copied) {
+    $('history-count').textContent = '链接已复制';
+    setTimeout(() => renderHistory(), 1500);
+  } else {
+    $('history-count').textContent = '复制失败，请手动复制';
+    setTimeout(() => renderHistory(), 1500);
+  }
+}
+
 async function handleHistoryAction(event) {
   const button = event.target.closest?.('button[data-history-action]');
   if (!button) return;
   error('');
   try {
     const id = button.dataset.id;
-    if (button.dataset.historyAction === 'folder') {
+    const action = button.dataset.historyAction;
+    if (action === 'folder') {
       await call('linkdown.openFolder', {id});
+      return;
+    }
+    if (action === 'file') {
+      await call('linkdown.openFile', {id});
+      return;
+    }
+    if (action === 'copy') {
+      await copyHistoryLink(id);
+      return;
+    }
+    if (action === 'delete') {
+      if (!window.confirm('删除这条下载记录？不会删除已下载的文件。')) return;
+      const view = await call('linkdown.deleteHistory', {id});
+      state.history = Array.isArray(view?.history) ? view.history : state.history.filter(row => row.id !== id);
+      render();
       return;
     }
     const view = await call('linkdown.retryDownload', {id});
@@ -563,6 +617,17 @@ $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
 $('my-favorites').onclick = loadMyFavorites;
 $('watch-later').onclick = () => startVideo('https://www.bilibili.com/list/watchlater', false);
+$('youtube-playlist').onclick = () => {
+  const input = $('input');
+  const value = input.value.trim();
+  error('');
+  if (/youtube\.com\/playlist\?[^#]*\blist=|youtu\.be\/[^#]*\blist=/.test(value)) {
+    startVideo(value, false);
+    return;
+  }
+  input.placeholder = '粘贴 YouTube 播放列表链接，例如 https://www.youtube.com/playlist?list=...';
+  input.focus();
+};
 const openSettings = async () => {
   try {
     if (!window.LinkdownSettings?.open) throw Error('设置页尚未加载');
@@ -630,6 +695,22 @@ $('queue-resume').onclick = async () => {
   }
 };
 $('history-entries').onclick = handleHistoryAction;
+$('history-filter').onchange = event => {
+  state.historyFilter = event.target.value;
+  renderHistory();
+};
+$('history-clear').onclick = async () => {
+  if (!state.history?.length) return;
+  if (!window.confirm('清空全部下载记录？不会删除已下载的文件。')) return;
+  error('');
+  try {
+    const view = await call('linkdown.clearHistory');
+    state.history = Array.isArray(view?.history) ? view.history : [];
+    render();
+  } catch (reason) {
+    error(reason.message);
+  }
+};
 $('video-download').onclick = () => {
   const option = document.querySelector('input[name="quality"]:checked');
   if (!option || !state.video?.url) return error('请先解析并选择清晰度');

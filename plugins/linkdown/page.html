@@ -39,7 +39,8 @@
 
       <section class="card">
         <label class="label" for="input">链接或分享文案</label>
-        <textarea id="input" rows="4" placeholder="例如：https://www.bilibili.com/video/BV... 或网盘分享链接"></textarea>
+        <textarea id="input" rows="4" placeholder="粘贴视频、B站/YouTube 列表或网盘分享链接"></textarea>
+        <p class="muted list-hint">支持 B站合集/分P、收藏夹/UP主主页/系列/我的收藏夹/稍后再看，以及 YouTube 播放列表。</p>
         <div class="row">
           <button id="detect" class="primary">识别链接</button>
           <button id="parse">解析视频</button>
@@ -47,9 +48,10 @@
           <span id="download-dir" class="path"></span>
         </div>
         <div class="row list-shortcuts">
-          <span class="muted">B 站列表：</span>
+          <span class="muted">列表快捷入口：</span>
           <button id="my-favorites">我的收藏夹</button>
           <button id="watch-later">稍后再看</button>
+          <button id="youtube-playlist">YouTube 播放列表</button>
         </div>
         <p id="error" class="error" role="alert"></p>
       </section>
@@ -110,7 +112,17 @@
       </section>
 
       <section id="history-card" class="card hidden">
-        <h2>下载记录 <span id="history-count" class="muted"></span></h2>
+        <div class="history-head">
+          <h2>下载记录 <span id="history-count" class="muted"></span></h2>
+          <div class="history-tools">
+            <select id="history-filter" aria-label="下载记录筛选">
+              <option value="all">全部</option>
+              <option value="done">已完成</option>
+              <option value="error">失败</option>
+            </select>
+            <button id="history-clear">清空记录</button>
+          </div>
+        </div>
         <div id="history-entries" class="entries"></div>
       </section>
 
@@ -163,6 +175,7 @@
         <label class="check"><input id="embed-cover" type="checkbox"> 把封面写进视频文件</label>
         <label class="check"><input id="save-subs" type="checkbox"> 保存字幕</label>
         <label class="check"><input id="save-danmaku" type="checkbox"> 保存弹幕（ASS）</label>
+        <label class="check"><input id="burn-danmaku" type="checkbox"> 烧录弹幕（仅视频，需要 ffmpeg，较慢，保留原视频）</label>
         <label class="label" for="sub-langs">字幕语言</label>
         <select id="sub-langs">
           <option value="zh_orig">中文 + 原语言</option>

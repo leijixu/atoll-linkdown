@@ -37,6 +37,7 @@ test('设置只接受已知字段和合法范围', () => {
     embedCover: true,
     saveSubs: true,
     saveDanmaku: true,
+    burnDanmaku: true,
     subLangs: 'all',
     connections: 4,
     fragmentThreads: 2,
@@ -48,6 +49,7 @@ test('设置只接受已知字段和合法范围', () => {
     embedCover: true,
     saveSubs: true,
     saveDanmaku: true,
+    burnDanmaku: true,
     subLangs: 'all',
     connections: 4,
     fragmentThreads: 2,
@@ -80,6 +82,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
       embedCover: false,
       saveSubs: true,
       saveDanmaku: true,
+      burnDanmaku: true,
       subLangs: 'zh',
       proxy: 'http://127.0.0.1:7890',
       connections: 6,
@@ -93,6 +96,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(view.settings.saveCover, true);
     assert.equal(view.settings.saveSubs, true);
     assert.equal(view.settings.saveDanmaku, true);
+    assert.equal(view.settings.burnDanmaku, true);
     assert.equal(view.settings.subLangs, 'zh');
     assert.equal(view.settings.proxy, 'http://127.0.0.1:7890');
     assert.equal(view.settings.connections, 6);
@@ -105,6 +109,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(saved.saveCover, true);
     assert.equal(saved.saveSubs, true);
     assert.equal(saved.saveDanmaku, true);
+    assert.equal(saved.burnDanmaku, true);
     assert.equal(saved.subLangs, 'zh');
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
@@ -299,6 +304,7 @@ test('video arguments include --ffmpeg-dir only when the runtime is ready', () =
     embedCover: true,
     saveSubs: true,
     saveDanmaku: true,
+    burnDanmaku: true,
     subLangs: 'all',
   });
   assert.deepEqual(saved.slice(saved.indexOf('--subfolder'), saved.indexOf('--subfolder') + 2), ['--subfolder', 'platform_uploader']);
@@ -306,6 +312,7 @@ test('video arguments include --ffmpeg-dir only when the runtime is ready', () =
   assert.equal(saved.includes('--embed-cover'), true);
   assert.equal(saved.includes('--save-subs'), true);
   assert.equal(saved.includes('--save-danmaku'), true);
+  assert.equal(saved.includes('--burn-danmaku'), true);
   assert.deepEqual(saved.slice(saved.indexOf('--sub-langs'), saved.indexOf('--sub-langs') + 2), ['--sub-langs', 'all']);
   const collection = buildVideoArgs({...base, listSource: 'fav:123'});
   assert.deepEqual(collection.slice(collection.indexOf('--list-source'), collection.indexOf('--list-source') + 2), ['--list-source', 'fav:123']);
@@ -518,6 +525,7 @@ test('download history records completed downloads and retry starts a new task',
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-history-'));
   const spawns = [];
   const opened = [];
+  const openedFiles = [];
   const filepath = path.join(data, 'downloads', 'History Video.mp4');
   try {
     const service = createLinkdownService({
@@ -527,6 +535,10 @@ test('download history records completed downloads and retry starts a new task',
       runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
       openFolderImpl: (exe, args) => {
         opened.push({exe, args});
+        return {unref() {}};
+      },
+      openFileImpl: (exe, args) => {
+        openedFiles.push({exe, args});
         return {unref() {}};
       },
       spawnImpl: (exe, args) => {
@@ -556,6 +568,8 @@ test('download history records completed downloads and retry starts a new task',
     assert.equal(record.filepath, filepath);
     assert.deepEqual(service.openHistoryFolder(record.id), {opened: true, target: filepath});
     assert.deepEqual(opened[0], {exe: 'explorer.exe', args: ['/select,', filepath]});
+    assert.deepEqual(service.openHistoryFile(record.id), {opened: true, target: filepath});
+    assert.deepEqual(openedFiles[0], {exe: 'explorer.exe', args: [filepath]});
     await new Promise(resolve => setTimeout(resolve, 20));
     const saved = JSON.parse(fs.readFileSync(path.join(data, 'history.json'), 'utf8'));
     assert.equal(saved[0].title, 'History Video');
@@ -570,6 +584,12 @@ test('download history records completed downloads and retry starts a new task',
       download: {ok: true, filepath, bytes: 1234},
     });
     await waitFor(() => service.view().history.length === 2, '重试历史未写入');
+    const deleted = await service.deleteHistory(record.id);
+    assert.equal(deleted.history.length, 1);
+    assert.equal(fs.existsSync(filepath), true);
+    const cleared = await service.clearHistory();
+    assert.equal(cleared.history.length, 0);
+    assert.equal(fs.existsSync(filepath), true);
     await service.stop();
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
@@ -682,6 +702,33 @@ test('link-core progress lines update the public task progress', async () => {
     assert.equal(progress.eta, 6);
     finishChild(spawns[0].child, {ok: true, options: [], download: {ok: true, filepath: 'x', bytes: 1000}});
     await new Promise(resolve => setImmediate(resolve));
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('burnDanmaku forces ffmpeg runtime requirement for downloads', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-burn-required-'));
+  const spawns = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'missing'})},
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.updateSettings({burnDanmaku: true});
+    const started = await service.startVideo({url: 'https://example.com/burn.mp4', download: true, optionIndex: 0});
+    assert.equal(started.ffmpeg.required, true);
+    assert.equal(started.ffmpeg.fallback, true);
+    assert.equal(spawns[0].args.includes('--burn-danmaku'), true);
+    assert.equal(spawns[0].args.includes('--no-ffmpeg'), true);
     await service.stop();
   } finally {
     fs.rmSync(data, {recursive: true, force: true});

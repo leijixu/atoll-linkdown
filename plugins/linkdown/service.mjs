@@ -38,7 +38,7 @@ export function validateSettingsPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw Error('设置必须是对象');
   const allowed = new Set([
     'downloadDir', 'filenameTemplate', 'codecPreference', 'subfolder',
-    'saveCover', 'embedCover', 'saveSubs', 'saveDanmaku', 'subLangs',
+    'saveCover', 'embedCover', 'saveSubs', 'saveDanmaku', 'burnDanmaku', 'subLangs',
     'proxy', 'connections', 'fragmentThreads', 'cookieBrowser',
   ]);
   for (const key of Object.keys(patch)) {
@@ -62,7 +62,7 @@ export function validateSettingsPatch(patch) {
     if (!SUBFOLDER_MODES.has(patch.subfolder)) throw Error('不支持的自动分文件夹方式');
     next.subfolder = patch.subfolder;
   }
-  for (const key of ['saveCover', 'embedCover', 'saveSubs', 'saveDanmaku']) {
+  for (const key of ['saveCover', 'embedCover', 'saveSubs', 'saveDanmaku', 'burnDanmaku']) {
     if (key in patch) {
       if (typeof patch[key] !== 'boolean') throw Error(`${key} 必须是布尔值`);
       next[key] = patch[key];
@@ -181,6 +181,7 @@ export function buildVideoArgs({
   embedCover = false,
   saveSubs = false,
   saveDanmaku = false,
+  burnDanmaku = false,
   subLangs = 'zh_orig',
   preferRes = null,
   preferKind = '',
@@ -208,7 +209,8 @@ export function buildVideoArgs({
     args.push('--save-subs');
     args.push('--sub-langs', subLangs);
   }
-  if (saveDanmaku) args.push('--save-danmaku');
+  if (saveDanmaku || burnDanmaku) args.push('--save-danmaku');
+  if (burnDanmaku) args.push('--burn-danmaku');
   if (proxy) args.push('--proxy', proxy);
   if (listSource) args.push('--list-source', listSource);
   if (myFavs) args.push('--my-favs');
@@ -374,6 +376,7 @@ export function createLinkdownService({
   now = Date.now,
   runtimeWaitMs = RUNTIME_WAIT_MS,
   openFolderImpl = spawn,
+  openFileImpl = spawn,
 }) {
   if (!context?.dataDirectory) throw Error('插件数据目录不可用');
   const dataRoot = context.dataDirectory;
@@ -429,6 +432,7 @@ export function createLinkdownService({
     embedCover: false,
     saveSubs: false,
     saveDanmaku: false,
+    burnDanmaku: false,
     subLangs: 'zh_orig',
     proxy: '',
     connections: 1,
@@ -478,6 +482,7 @@ export function createLinkdownService({
       embedCover: settings.embedCover,
       saveSubs: settings.saveSubs,
       saveDanmaku: settings.saveDanmaku,
+      burnDanmaku: settings.burnDanmaku,
       subLangs: settings.subLangs,
       proxy: settings.proxy,
       connections: settings.connections,
@@ -577,6 +582,35 @@ export function createLinkdownService({
     });
     child.unref?.();
     return {opened: true, target};
+  }
+
+  function openHistoryFile(id) {
+    const row = downloadHistory.find(item => item.id === String(id));
+    if (!row) throw Error('下载记录不存在');
+    if (!row.filepath || !fs.existsSync(row.filepath)) throw Error('下载文件不存在');
+    const child = openFileImpl('explorer.exe', [row.filepath], {
+      detached: true,
+      windowsHide: true,
+      stdio: 'ignore',
+    });
+    child.unref?.();
+    return {opened: true, target: row.filepath};
+  }
+
+  async function deleteHistory(id) {
+    const before = downloadHistory.length;
+    downloadHistory = downloadHistory.filter(item => item.id !== String(id));
+    if (downloadHistory.length === before) throw Error('下载记录不存在');
+    persistHistory();
+    await historyWrite;
+    return view();
+  }
+
+  async function clearHistory() {
+    downloadHistory = [];
+    persistHistory();
+    await historyWrite;
+    return view();
   }
 
   async function retryDownload(id) {
@@ -858,6 +892,7 @@ export function createLinkdownService({
         embedCover: settings.embedCover,
         saveSubs: settings.saveSubs,
         saveDanmaku: settings.saveDanmaku,
+        burnDanmaku: settings.burnDanmaku,
         subLangs: settings.subLangs,
         proxy: settings.proxy,
         connections: settings.connections,
@@ -868,7 +903,7 @@ export function createLinkdownService({
       task: publicTask(latestTask),
       videoQueue: videoQueueView(),
       queuePaused,
-      history: downloadHistory.slice(0, 100).map(row => ({...row})),
+      history: downloadHistory.slice(0, 200).map(row => ({...row})),
       dialog: {pending: dialogPending, error: dialogError},
       runtime: {
         installing: availability ? availability.installing : false,
@@ -1053,6 +1088,7 @@ export function createLinkdownService({
       embedCover: settings.embedCover,
       saveSubs: settings.saveSubs,
       saveDanmaku: settings.saveDanmaku,
+      burnDanmaku: settings.burnDanmaku,
       subLangs: settings.subLangs,
       preferRes: task.preferRes,
       preferKind: task.preferKind,
@@ -1165,7 +1201,7 @@ export function createLinkdownService({
     task.progress = null;
     task.ffmpeg = {...task.ffmpeg, state: 'starting', reason: 'runtime'};
     activeTask = task;
-    const required = task.preferKind !== 'audio';
+    const required = task.preferKind !== 'audio' || settings.burnDanmaku === true;
     let resolved;
     try {
       resolved = await resolveVideoRuntime(required);
@@ -1259,7 +1295,8 @@ export function createLinkdownService({
     // 首次需要高质量合并/转码时才下载 runtime。判断依据优先级：
     // 1) 页面传来的 needsFfmpeg（按解析结果算好）；2) 最近一次解析结果的对应选项。
     // 解析本身从不需要 ffmpeg，所以解析任务永远跳过等待。
-    const required = needsFfmpeg === true || (download === true && selectionNeedsFfmpeg(lastParsed, optionIndex));
+    const required = needsFfmpeg === true
+      || (download === true && (selectionNeedsFfmpeg(lastParsed, optionIndex) || settings.burnDanmaku === true));
     const id = ++nextTask;
     const task = {
       id,
@@ -1419,6 +1456,9 @@ export function createLinkdownService({
     pauseVideo,
     resumeQueue,
     openHistoryFolder,
+    openHistoryFile,
+    deleteHistory,
+    clearHistory,
     retryDownload,
     cancel,
     needsFfmpeg: option => optionNeedsFfmpeg(option),

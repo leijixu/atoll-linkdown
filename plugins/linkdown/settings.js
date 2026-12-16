@@ -59,6 +59,8 @@
     $('embed-cover').checked = settings.embedCover === true;
     $('save-subs').checked = settings.saveSubs === true;
     $('save-danmaku').checked = settings.saveDanmaku === true;
+    $('burn-danmaku').checked = settings.burnDanmaku === true;
+    if (settings.burnDanmaku === true) $('save-danmaku').checked = true;
     $('sub-langs').value = settings.subLangs || 'zh_orig';
     $('proxy').value = settings.proxy || '';
     $('connections').value = String(settings.connections || 1);
@@ -215,6 +217,7 @@
         embedCover: $('embed-cover').checked,
         saveSubs: $('save-subs').checked,
         saveDanmaku: $('save-danmaku').checked,
+        burnDanmaku: $('burn-danmaku').checked,
         subLangs: $('sub-langs').value,
       });
       state.settings = view.settings || {};
@@ -345,6 +348,12 @@
   $('bili-logout').onclick = logoutBili;
   $('bili-qr-cancel').onclick = cancelBiliLogin;
   $('settings-runtime-install').onclick = installRuntime;
+  $('burn-danmaku').onchange = () => {
+    if ($('burn-danmaku').checked) $('save-danmaku').checked = true;
+  };
+  $('save-danmaku').onchange = () => {
+    if (!$('save-danmaku').checked) $('burn-danmaku').checked = false;
+  };
 
   window.LinkdownSettings = Object.freeze({open, close, refresh});
 })();
