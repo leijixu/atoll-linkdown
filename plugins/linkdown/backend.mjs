@@ -63,6 +63,7 @@ createPlugin({
     }),
     'linkdown.enqueueVideos': params => service.enqueueVideos(params ?? {}),
     'linkdown.retryVideo': params => service.retryVideo(params.id),
+    'linkdown.pauseVideo': params => service.pauseVideo(params.id),
     'linkdown.resumeQueue': () => service.resumeQueue(),
     'linkdown.openFolder': params => service.openHistoryFolder(params.id),
     'linkdown.retryDownload': params => service.retryDownload(params.id),

@@ -136,6 +136,7 @@ function renderQueue() {
   if (!queue.length) return;
   const labels = {
     queued: '排队中',
+    paused: '已暂停',
     starting: '准备中',
     running: '下载中',
     done: '已完成',
@@ -144,7 +145,7 @@ function renderQueue() {
   };
   const done = queue.filter(task => task.state === 'done').length;
   $('queue-count').textContent = `${done}/${queue.length} 完成`;
-  $('queue-resume').classList.toggle('hidden', !state.queuePaused || !queue.some(task => task.state === 'queued'));
+  $('queue-resume').classList.toggle('hidden', !state.queuePaused || !queue.some(task => ['queued', 'paused'].includes(task.state)));
   $('queue-entries').innerHTML = queue.map(task => {
     const download = task.result?.download;
     const live = task.progress || {};
@@ -155,13 +156,15 @@ function renderQueue() {
       : total > 0
         ? Math.max(0, Math.min(100, Math.round(downloaded / total * 100)))
         : Math.max(0, Math.min(100, Math.round((Number(live.progress) || 0) * 100)));
-    const canCancel = ['queued', 'starting', 'running'].includes(task.state);
+    const canCancel = ['queued', 'paused', 'starting', 'running'].includes(task.state);
+    const canPause = ['starting', 'running'].includes(task.state);
     const canRetry = ['error', 'cancelled'].includes(task.state);
     const showProgress = ['running', 'done'].includes(task.state) && (pct > 0 || task.state === 'done');
     const speed = Number(live.speed) > 0 ? `${bytes(live.speed)}/s` : '';
     const eta = Number(live.eta) > 0 ? `剩余 ${formatDuration(live.eta)}` : '';
     const label = task.state === 'queued' && state.queuePaused ? '待继续' : labels[task.state] || task.state;
     const actions = [
+      canPause ? `<button data-queue-action="pause" data-id="${task.id}">暂停</button>` : '',
       canCancel ? `<button data-queue-action="cancel" data-id="${task.id}">取消</button>` : '',
       canRetry ? `<button data-queue-action="retry" data-id="${task.id}">重试</button>` : '',
     ].join('');
@@ -492,9 +495,12 @@ async function handleQueueAction(event) {
   error('');
   try {
     const id = Number(button.dataset.id);
-    const view = button.dataset.queueAction === 'retry'
+    const action = button.dataset.queueAction;
+    const view = action === 'retry'
       ? await call('linkdown.retryVideo', {id})
-      : await call('linkdown.cancel', {id});
+      : action === 'pause'
+        ? await call('linkdown.pauseVideo', {id})
+        : await call('linkdown.cancel', {id});
     if (Array.isArray(view?.videoQueue)) state.videoQueue = view.videoQueue;
     if (view?.task) state.task = view.task;
     if (typeof view?.queuePaused === 'boolean') state.queuePaused = view.queuePaused;

@@ -441,6 +441,54 @@ test('queue cancel skips a queued episode and retry requeues it', async () => {
   }
 });
 
+test('queue pause stops the active child and resume restarts the same episode', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-queue-pause-'));
+  const spawns = [];
+  let killed = 0;
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        child.kill = () => { killed += 1; };
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    const queued = service.enqueueVideos({
+      items: [
+        {url: 'https://example.com/a.mp4', title: 'P1'},
+        {url: 'https://example.com/b.mp4', title: 'P2'},
+      ],
+      preferKind: 'audio',
+    });
+    await waitFor(() => spawns.length === 1, '第一集未启动');
+    const paused = service.pauseVideo(queued.ids[0]);
+    assert.equal(paused.queuePaused, true);
+    assert.equal(paused.videoQueue[0].state, 'paused');
+    assert.equal(killed, 1);
+    assert.equal(spawns.length, 1);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const disk = JSON.parse(fs.readFileSync(path.join(data, 'queue.json'), 'utf8'));
+    assert.equal(disk[0].state, 'paused');
+
+    const resumed = service.resumeQueue();
+    assert.equal(resumed.queuePaused, false);
+    await waitFor(() => spawns.length === 2, '暂停任务未恢复');
+    assert.equal(spawns[1].args[spawns[1].args.indexOf('--url') + 1], 'https://example.com/a.mp4');
+    finishChild(spawns[1].child, {ok: true, options: [], download: {ok: true}});
+    await waitFor(() => spawns.length === 3, '第二集未启动');
+    assert.equal(spawns[2].args[spawns[2].args.indexOf('--url') + 1], 'https://example.com/b.mp4');
+    finishChild(spawns[2].child, {ok: true, options: [], download: {ok: true}});
+    await waitFor(() => service.view().videoQueue.every(task => task.state === 'done'), '恢复队列未完成');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
 test('enqueueVideos rejects empty or invalid items without partial queue entries', () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-queue-invalid-'));
   try {

@@ -591,11 +591,12 @@ export function createLinkdownService({
   function queuePayload() {
     return batchTaskIds
       .map(id => tasks.get(id))
-      .filter(task => task && ['queued', 'starting', 'running'].includes(task.state))
+      .filter(task => task && ['queued', 'paused', 'starting', 'running'].includes(task.state))
       .map(task => ({
         url: task.url,
         title: task.title || '',
         batchId: task.batchId || '',
+        state: task.state === 'queued' ? 'queued' : 'paused',
         preferRes: task.preferRes,
         preferKind: task.preferKind || 'video',
         optionIndex: Number.isInteger(task.optionIndex) ? task.optionIndex : null,
@@ -624,13 +625,14 @@ export function createLinkdownService({
         }
         const id = ++nextTask;
         const kind = row.preferKind === 'audio' ? 'audio' : 'video';
+        const state = row.state === 'paused' ? 'paused' : 'queued';
         const task = {
           id,
           kind: 'video-download',
           url,
           title: String(row.title || url).slice(0, 300),
           batchId: String(row.batchId || restoredBatch),
-          state: 'queued',
+          state,
           error: '',
           logs: [],
           result: null,
@@ -639,7 +641,7 @@ export function createLinkdownService({
           preferRes: Number.isInteger(row.preferRes) ? row.preferRes : 0,
           preferKind: kind,
           interrupted: true,
-          ffmpeg: {required: kind !== 'audio', state: 'queued', fallback: false, reason: 'restored', note: ''},
+          ffmpeg: {required: kind !== 'audio', state, fallback: false, reason: 'restored', note: ''},
         };
         tasks.set(id, task);
         videoQueue.push(id);
@@ -662,6 +664,11 @@ export function createLinkdownService({
 
   function resumeQueue() {
     queuePaused = false;
+    const pausedIds = batchTaskIds.filter(id => tasks.get(id)?.state === 'paused');
+    for (const id of pausedIds) tasks.get(id).state = 'queued';
+    if (pausedIds.length) {
+      videoQueue = [...pausedIds, ...videoQueue.filter(id => !pausedIds.includes(id))];
+    }
     pumpVideoQueue();
     return view();
   }
@@ -1298,6 +1305,11 @@ export function createLinkdownService({
   function cancel(id) {
     const task = tasks.get(Number(id));
     if (!task) throw Error('未知任务');
+    if (task.state === 'paused') {
+      task.state = 'cancelled';
+      persistQueue();
+      return view();
+    }
     if (task.state === 'queued') {
       task.state = 'cancelled';
       videoQueue = videoQueue.filter(item => item !== task.id);
@@ -1314,6 +1326,24 @@ export function createLinkdownService({
       persistQueue();
       pumpVideoQueue();
     }
+    return view();
+  }
+
+  function pauseVideo(id) {
+    const task = tasks.get(Number(id));
+    if (!task) throw Error('未知任务');
+    if (!task.batchId) throw Error('只能暂停队列中的视频任务');
+    if ((task.state !== 'running' && task.state !== 'starting') || activeTask !== task) {
+      throw Error('当前任务不能暂停');
+    }
+    task.state = 'paused';
+    if (activeChild) {
+      activeChild.kill();
+      activeChild = null;
+    }
+    activeTask = null;
+    queuePaused = true;
+    persistQueue();
     return view();
   }
 
@@ -1376,6 +1406,7 @@ export function createLinkdownService({
     startVideo,
     enqueueVideos,
     retryVideo,
+    pauseVideo,
     resumeQueue,
     openHistoryFolder,
     retryDownload,
