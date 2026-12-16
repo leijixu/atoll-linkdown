@@ -58,6 +58,7 @@
     $('save-cover').checked = settings.saveCover === true;
     $('embed-cover').checked = settings.embedCover === true;
     $('save-subs').checked = settings.saveSubs === true;
+    $('save-danmaku').checked = settings.saveDanmaku === true;
     $('sub-langs').value = settings.subLangs || 'zh_orig';
     $('proxy').value = settings.proxy || '';
     $('connections').value = String(settings.connections || 1);
@@ -213,6 +214,7 @@
         saveCover: $('save-cover').checked,
         embedCover: $('embed-cover').checked,
         saveSubs: $('save-subs').checked,
+        saveDanmaku: $('save-danmaku').checked,
         subLangs: $('sub-langs').value,
       });
       state.settings = view.settings || {};

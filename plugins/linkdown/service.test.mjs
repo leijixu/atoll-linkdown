@@ -36,6 +36,7 @@ test('设置只接受已知字段和合法范围', () => {
     saveCover: true,
     embedCover: true,
     saveSubs: true,
+    saveDanmaku: true,
     subLangs: 'all',
     connections: 4,
     fragmentThreads: 2,
@@ -46,6 +47,7 @@ test('设置只接受已知字段和合法范围', () => {
     saveCover: true,
     embedCover: true,
     saveSubs: true,
+    saveDanmaku: true,
     subLangs: 'all',
     connections: 4,
     fragmentThreads: 2,
@@ -77,6 +79,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
       saveCover: true,
       embedCover: false,
       saveSubs: true,
+      saveDanmaku: true,
       subLangs: 'zh',
       proxy: 'http://127.0.0.1:7890',
       connections: 6,
@@ -89,6 +92,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(view.settings.subfolder, 'platform');
     assert.equal(view.settings.saveCover, true);
     assert.equal(view.settings.saveSubs, true);
+    assert.equal(view.settings.saveDanmaku, true);
     assert.equal(view.settings.subLangs, 'zh');
     assert.equal(view.settings.proxy, 'http://127.0.0.1:7890');
     assert.equal(view.settings.connections, 6);
@@ -100,6 +104,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(saved.subfolder, 'platform');
     assert.equal(saved.saveCover, true);
     assert.equal(saved.saveSubs, true);
+    assert.equal(saved.saveDanmaku, true);
     assert.equal(saved.subLangs, 'zh');
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
@@ -293,12 +298,14 @@ test('video arguments include --ffmpeg-dir only when the runtime is ready', () =
     saveCover: true,
     embedCover: true,
     saveSubs: true,
+    saveDanmaku: true,
     subLangs: 'all',
   });
   assert.deepEqual(saved.slice(saved.indexOf('--subfolder'), saved.indexOf('--subfolder') + 2), ['--subfolder', 'platform_uploader']);
   assert.equal(saved.includes('--save-cover'), true);
   assert.equal(saved.includes('--embed-cover'), true);
   assert.equal(saved.includes('--save-subs'), true);
+  assert.equal(saved.includes('--save-danmaku'), true);
   assert.deepEqual(saved.slice(saved.indexOf('--sub-langs'), saved.indexOf('--sub-langs') + 2), ['--sub-langs', 'all']);
   const collection = buildVideoArgs({...base, listSource: 'fav:123'});
   assert.deepEqual(collection.slice(collection.indexOf('--list-source'), collection.indexOf('--list-source') + 2), ['--list-source', 'fav:123']);

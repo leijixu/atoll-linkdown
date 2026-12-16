@@ -38,7 +38,7 @@ export function validateSettingsPatch(patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw Error('设置必须是对象');
   const allowed = new Set([
     'downloadDir', 'filenameTemplate', 'codecPreference', 'subfolder',
-    'saveCover', 'embedCover', 'saveSubs', 'subLangs',
+    'saveCover', 'embedCover', 'saveSubs', 'saveDanmaku', 'subLangs',
     'proxy', 'connections', 'fragmentThreads', 'cookieBrowser',
   ]);
   for (const key of Object.keys(patch)) {
@@ -62,7 +62,7 @@ export function validateSettingsPatch(patch) {
     if (!SUBFOLDER_MODES.has(patch.subfolder)) throw Error('不支持的自动分文件夹方式');
     next.subfolder = patch.subfolder;
   }
-  for (const key of ['saveCover', 'embedCover', 'saveSubs']) {
+  for (const key of ['saveCover', 'embedCover', 'saveSubs', 'saveDanmaku']) {
     if (key in patch) {
       if (typeof patch[key] !== 'boolean') throw Error(`${key} 必须是布尔值`);
       next[key] = patch[key];
@@ -180,6 +180,7 @@ export function buildVideoArgs({
   saveCover = false,
   embedCover = false,
   saveSubs = false,
+  saveDanmaku = false,
   subLangs = 'zh_orig',
   preferRes = null,
   preferKind = '',
@@ -207,6 +208,7 @@ export function buildVideoArgs({
     args.push('--save-subs');
     args.push('--sub-langs', subLangs);
   }
+  if (saveDanmaku) args.push('--save-danmaku');
   if (proxy) args.push('--proxy', proxy);
   if (listSource) args.push('--list-source', listSource);
   if (myFavs) args.push('--my-favs');
@@ -426,6 +428,7 @@ export function createLinkdownService({
     saveCover: false,
     embedCover: false,
     saveSubs: false,
+    saveDanmaku: false,
     subLangs: 'zh_orig',
     proxy: '',
     connections: 1,
@@ -474,6 +477,7 @@ export function createLinkdownService({
       saveCover: settings.saveCover,
       embedCover: settings.embedCover,
       saveSubs: settings.saveSubs,
+      saveDanmaku: settings.saveDanmaku,
       subLangs: settings.subLangs,
       proxy: settings.proxy,
       connections: settings.connections,
@@ -853,6 +857,7 @@ export function createLinkdownService({
         saveCover: settings.saveCover,
         embedCover: settings.embedCover,
         saveSubs: settings.saveSubs,
+        saveDanmaku: settings.saveDanmaku,
         subLangs: settings.subLangs,
         proxy: settings.proxy,
         connections: settings.connections,
@@ -1047,6 +1052,7 @@ export function createLinkdownService({
       saveCover: settings.saveCover,
       embedCover: settings.embedCover,
       saveSubs: settings.saveSubs,
+      saveDanmaku: settings.saveDanmaku,
       subLangs: settings.subLangs,
       preferRes: task.preferRes,
       preferKind: task.preferKind,

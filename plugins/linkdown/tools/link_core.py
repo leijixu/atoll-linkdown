@@ -26,6 +26,7 @@ def parse_args():
     parser.add_argument("--save-cover", action="store_true")
     parser.add_argument("--embed-cover", action="store_true")
     parser.add_argument("--save-subs", action="store_true")
+    parser.add_argument("--save-danmaku", action="store_true")
     parser.add_argument("--sub-langs", choices=("zh_orig", "zh", "all"), default="zh_orig")
     parser.add_argument("--proxy", default="")
     parser.add_argument("--list-source", default="")
@@ -247,7 +248,7 @@ def main():
         settings.cookie_mode = "none"
     settings.save_cover = args.save_cover
     settings.embed_cover = args.embed_cover
-    settings.save_danmaku = False
+    settings.save_danmaku = args.save_danmaku
     settings.burn_danmaku = False
     settings.save_subs = args.save_subs
     settings.sub_langs = args.sub_langs
@@ -380,9 +381,7 @@ def main():
             print(json.dumps({"event": "progress", **row}, ensure_ascii=False), flush=True)
 
         manager = core.DownloadManager(lambda: settings, on_update, log)
-        task = core.DownloadTask(video, option, settings.download_dir)
-        task.save_subs = False
-        task.save_danmaku = False
+        task = core.DownloadTask(video, option, settings.download_dir, save_cover=settings.save_cover)
         manager.add(task)
         deadline = time.time() + args.max_seconds
         while task.active and time.time() < deadline:
