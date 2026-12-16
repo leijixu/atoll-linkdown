@@ -489,6 +489,31 @@ async function downloadCollection() {
   }
 }
 
+async function loadMyFavorites() {
+  error('');
+  try {
+    const row = await call('linkdown.myFavorites');
+    state.expand = null;
+    state.expandKey = '';
+    state.collectionSelected = new Set();
+    state.video = null;
+    state.task = {
+      id: row.id,
+      kind: 'video-parse',
+      state: 'running',
+      url: 'https://www.bilibili.com/account/favlist',
+      download: false,
+      logs: [],
+      result: null,
+      ffmpeg: row.ffmpeg || null,
+    };
+    render();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
 async function handleQueueAction(event) {
   const button = event.target.closest?.('button[data-queue-action]');
   if (!button) return;
@@ -536,6 +561,8 @@ async function handleHistoryAction(event) {
 $('detect').onclick = detect;
 $('parse').onclick = () => startVideo($('input').value.trim(), false);
 $('choose').onclick = chooseFolder;
+$('my-favorites').onclick = loadMyFavorites;
+$('watch-later').onclick = () => startVideo('https://www.bilibili.com/list/watchlater', false);
 const openSettings = async () => {
   try {
     if (!window.LinkdownSettings?.open) throw Error('设置页尚未加载');

@@ -29,6 +29,7 @@ def parse_args():
     parser.add_argument("--sub-langs", choices=("zh_orig", "zh", "all"), default="zh_orig")
     parser.add_argument("--proxy", default="")
     parser.add_argument("--list-source", default="")
+    parser.add_argument("--my-favs", action="store_true")
     parser.add_argument("--prefer-res", type=int, default=-1)
     parser.add_argument("--prefer-kind", choices=("video", "audio"), default="")
     parser.add_argument("--bili-login", action="store_true", help="B 站扫码登录并保存 Cookie")
@@ -202,7 +203,7 @@ def main():
         sys.exit(bili_status())
     if args.bili_logout:
         sys.exit(bili_logout())
-    if not args.url:
+    if not args.url and not args.my_favs:
         print(json.dumps({"ok": False, "error": "缺少 --url"}, ensure_ascii=False))
         sys.exit(2)
 
@@ -254,6 +255,18 @@ def main():
     settings.filename_template = args.filename_template
     settings.codec_preference = args.codec_preference
     settings.download_dir = args.out or os.path.join(args.data_dir, "downloads")
+
+    if args.my_favs:
+        from app import bili_lists
+        try:
+            col = bili_lists.my_collection(proxy=settings.proxy)
+            if args.list_source:
+                bili_lists.switch(col, args.list_source, proxy=settings.proxy)
+        except Exception as error:  # noqa: BLE001 - 未登录/接口错误要回页面
+            print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False), flush=True)
+            os._exit(1)
+        print(json.dumps({"ok": True, "expand": col}, ensure_ascii=False), flush=True)
+        os._exit(0)
 
     def log(level, message):
         print(f"[{level}] {message}", file=sys.stderr, flush=True)

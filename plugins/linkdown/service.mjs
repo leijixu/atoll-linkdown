@@ -184,17 +184,18 @@ export function buildVideoArgs({
   preferRes = null,
   preferKind = '',
   listSource = '',
+  myFavs = false,
 }) {
-  const args = [
-    '--url',
-    url,
+  const args = [];
+  if (!myFavs) args.push('--url', url);
+  args.push(
     '--data-dir',
     path.join(dataRoot, 'python-appdata'),
     '--out',
     outDir,
     '--max-seconds',
     '600',
-  ];
+  );
   args.push('--filename-template', filenameTemplate);
   args.push('--codec-preference', codecPreference);
   args.push('--connections', String(connections));
@@ -208,6 +209,7 @@ export function buildVideoArgs({
   }
   if (proxy) args.push('--proxy', proxy);
   if (listSource) args.push('--list-source', listSource);
+  if (myFavs) args.push('--my-favs');
   if (preferKind === 'audio') args.push('--prefer-kind', 'audio');
   else if (Number.isInteger(preferRes) && preferRes >= 0) args.push('--prefer-res', String(preferRes));
   if (ffmpegDir) args.push('--ffmpeg-dir', ffmpegDir);
@@ -1049,6 +1051,7 @@ export function createLinkdownService({
       preferRes: task.preferRes,
       preferKind: task.preferKind,
       listSource: task.listSource || '',
+      myFavs: task.myFavs === true,
       // 明确需要 ffmpeg 却拿不到目录时（含安装器没有下载能力），让 link-core 拒绝合并，
       // 而不是悄悄下成「视频一条 + 音频一条」两个文件。
       ffmpegRequired: required && !ffmpegDir,
@@ -1244,7 +1247,7 @@ export function createLinkdownService({
     return {ids, task: publicTask(latestTask), videoQueue: videoQueueView(), queuePaused};
   }
 
-  async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null, listSource = ''}) {
+  async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null, listSource = '', myFavs = false}) {
     if (taskIsActive(activeTask)) throw Error('已有视频任务正在进行');
     const target = validateUrl(url);
     // 首次需要高质量合并/转码时才下载 runtime。判断依据优先级：
@@ -1263,6 +1266,7 @@ export function createLinkdownService({
       download,
       optionIndex,
       listSource: String(listSource || ''),
+      myFavs: myFavs === true,
       ffmpeg: {required, state: 'starting', fallback: false, reason: '', note: ''},
     };
     tasks.set(id, task);

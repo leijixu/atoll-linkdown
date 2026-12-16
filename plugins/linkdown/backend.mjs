@@ -6,6 +6,7 @@ import {createLinkdownService} from './service.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const serviceDir = path.resolve(here, '..', '..', 'service');
+const MY_FAVORITES_URL = 'https://www.bilibili.com/account/favlist';
 let service = null;
 
 function loadRuntimeManifest() {
@@ -56,10 +57,19 @@ createPlugin({
         optionIndex: Number.isInteger(params.optionIndex) ? params.optionIndex : null,
         listSource: String(params.listSource ?? ''),
       }),
-    'linkdown.switchCollection': params => service.startVideo({
-      url: String(params.url ?? ''),
+    'linkdown.switchCollection': params => {
+      const url = String(params.url ?? '');
+      return service.startVideo({
+        url,
+        download: false,
+        listSource: String(params.key ?? ''),
+        myFavs: url === MY_FAVORITES_URL,
+      });
+    },
+    'linkdown.myFavorites': () => service.startVideo({
+      url: MY_FAVORITES_URL,
       download: false,
-      listSource: String(params.key ?? ''),
+      myFavs: true,
     }),
     'linkdown.enqueueVideos': params => service.enqueueVideos(params ?? {}),
     'linkdown.retryVideo': params => service.retryVideo(params.id),

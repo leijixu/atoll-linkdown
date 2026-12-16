@@ -41,6 +41,8 @@ button:disabled { opacity: .5; cursor: default; }
 .collection-toolbar button { margin: 0; }
 .collection-entries { max-height: 260px; overflow: auto; }
 .entry.current { box-shadow: inset 2px 0 0 var(--dock-accent, #2d6cdf); }
+.list-shortcuts { margin-top: 4px; }
+.list-shortcuts .muted { margin: 0; }
 .queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .queue-head h2 { margin: 0; }
 .queue-head button { margin: 0; }
