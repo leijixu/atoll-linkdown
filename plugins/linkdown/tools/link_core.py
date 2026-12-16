@@ -28,6 +28,7 @@ def parse_args():
     parser.add_argument("--save-subs", action="store_true")
     parser.add_argument("--sub-langs", choices=("zh_orig", "zh", "all"), default="zh_orig")
     parser.add_argument("--proxy", default="")
+    parser.add_argument("--list-source", default="")
     parser.add_argument("--prefer-res", type=int, default=-1)
     parser.add_argument("--prefer-kind", choices=("video", "audio"), default="")
     parser.add_argument("--bili-login", action="store_true", help="B 站扫码登录并保存 Cookie")
@@ -271,6 +272,14 @@ def main():
         done.set()
 
     def expand(url, collection):
+        if args.list_source:
+            from app import bili_lists
+            try:
+                bili_lists.switch(collection, args.list_source, proxy=settings.proxy)
+            except Exception as error:  # noqa: BLE001 - 列表接口失败要回到页面
+                box["error"] = {"message": str(error), "raw": ""}
+                done.set()
+                return
         box["expand"] = collection
         done.set()
 
@@ -278,14 +287,17 @@ def main():
     worker.submit(args.url, ok, error, expand, probe=True)
     if not done.wait(args.max_seconds):
         print(json.dumps({"ok": False, "error": "parse timeout"}, ensure_ascii=False))
+        sys.stdout.flush()
         os._exit(1)
     worker.pool.shutdown(wait=False)
 
     if "error" in box:
         print(json.dumps({"ok": False, **box["error"]}, ensure_ascii=False))
+        sys.stdout.flush()
         os._exit(1)
     if "expand" in box:
         print(json.dumps({"ok": True, "expand": box["expand"]}, ensure_ascii=False))
+        sys.stdout.flush()
         os._exit(0)
 
     video = box["video"]

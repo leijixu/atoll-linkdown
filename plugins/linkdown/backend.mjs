@@ -54,7 +54,13 @@ createPlugin({
         url: String(params.url ?? ''),
         download: params.download === true,
         optionIndex: Number.isInteger(params.optionIndex) ? params.optionIndex : null,
+        listSource: String(params.listSource ?? ''),
       }),
+    'linkdown.switchCollection': params => service.startVideo({
+      url: String(params.url ?? ''),
+      download: false,
+      listSource: String(params.key ?? ''),
+    }),
     'linkdown.enqueueVideos': params => service.enqueueVideos(params ?? {}),
     'linkdown.retryVideo': params => service.retryVideo(params.id),
     'linkdown.resumeQueue': () => service.resumeQueue(),

@@ -183,6 +183,7 @@ export function buildVideoArgs({
   subLangs = 'zh_orig',
   preferRes = null,
   preferKind = '',
+  listSource = '',
 }) {
   const args = [
     '--url',
@@ -206,6 +207,7 @@ export function buildVideoArgs({
     args.push('--sub-langs', subLangs);
   }
   if (proxy) args.push('--proxy', proxy);
+  if (listSource) args.push('--list-source', listSource);
   if (preferKind === 'audio') args.push('--prefer-kind', 'audio');
   else if (Number.isInteger(preferRes) && preferRes >= 0) args.push('--prefer-res', String(preferRes));
   if (ffmpegDir) args.push('--ffmpeg-dir', ffmpegDir);
@@ -1039,6 +1041,7 @@ export function createLinkdownService({
       subLangs: settings.subLangs,
       preferRes: task.preferRes,
       preferKind: task.preferKind,
+      listSource: task.listSource || '',
       // 明确需要 ffmpeg 却拿不到目录时（含安装器没有下载能力），让 link-core 拒绝合并，
       // 而不是悄悄下成「视频一条 + 音频一条」两个文件。
       ffmpegRequired: required && !ffmpegDir,
@@ -1234,7 +1237,7 @@ export function createLinkdownService({
     return {ids, task: publicTask(latestTask), videoQueue: videoQueueView(), queuePaused};
   }
 
-  async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null}) {
+  async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null, listSource = ''}) {
     if (taskIsActive(activeTask)) throw Error('已有视频任务正在进行');
     const target = validateUrl(url);
     // 首次需要高质量合并/转码时才下载 runtime。判断依据优先级：
@@ -1252,6 +1255,7 @@ export function createLinkdownService({
       result: null,
       download,
       optionIndex,
+      listSource: String(listSource || ''),
       ffmpeg: {required, state: 'starting', fallback: false, reason: '', note: ''},
     };
     tasks.set(id, task);

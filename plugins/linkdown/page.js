@@ -96,7 +96,7 @@ const formatDuration = value => {
 
 function setExpand(url, expand) {
   const entries = Array.isArray(expand?.entries) ? expand.entries : [];
-  const key = `${url}|${expand?.kind || ''}|${expand?.title || ''}|${entries.length}`;
+  const key = `${url}|${expand?.kind || ''}|${expand?.title || ''}|${expand?.source || ''}|${entries.length}`;
   if (state.expandKey !== key) {
     state.expandKey = key;
     state.collectionSelected = new Set();
@@ -111,8 +111,17 @@ function renderCollection() {
   $('collection-card').classList.toggle('hidden', !expand);
   if (!expand) return;
   const entries = Array.isArray(expand.entries) ? expand.entries : [];
+  const sources = Array.isArray(expand.sources) ? expand.sources : [];
   $('collection-heading').textContent = `${expand.kind || '选集'} · ${entries.length} 集`;
   $('collection-title').textContent = expand.title || state.expand.url || '';
+  $('collection-source-label').classList.toggle('hidden', sources.length <= 1);
+  $('collection-source').classList.toggle('hidden', sources.length <= 1);
+  if (sources.length > 1) {
+    $('collection-source').innerHTML = sources.map(source =>
+      `<option value="${esc(source.key || '')}">${esc(source.label || source.title || source.kind || source.key || '')}</option>`,
+    ).join('');
+    $('collection-source').value = expand.source || sources[0]?.key || '';
+  }
   $('collection-entries').innerHTML = entries.map((entry, index) => {
     const checked = state.collectionSelected.has(index) ? 'checked' : '';
     const current = index === Number(expand.current) ? ' current' : '';
@@ -548,6 +557,29 @@ $('collection-entries').onchange = event => {
   if (input.checked) state.collectionSelected.add(index);
   else state.collectionSelected.delete(index);
   renderCollection();
+};
+$('collection-source').onchange = async event => {
+  if (!state.expand?.url) return;
+  const key = event.target.value;
+  error('');
+  $('collection-status').textContent = '正在读取列表…';
+  try {
+    const row = await call('linkdown.switchCollection', {url: state.expand.url, key});
+    state.task = {
+      id: row.id,
+      kind: 'video-parse',
+      state: 'running',
+      url: state.expand.url,
+      download: false,
+      logs: [],
+      result: null,
+      ffmpeg: row.ffmpeg || null,
+    };
+    render();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
 };
 $('collection-download').onclick = downloadCollection;
 $('queue-entries').onclick = handleQueueAction;

@@ -300,6 +300,8 @@ test('video arguments include --ffmpeg-dir only when the runtime is ready', () =
   assert.equal(saved.includes('--embed-cover'), true);
   assert.equal(saved.includes('--save-subs'), true);
   assert.deepEqual(saved.slice(saved.indexOf('--sub-langs'), saved.indexOf('--sub-langs') + 2), ['--sub-langs', 'all']);
+  const collection = buildVideoArgs({...base, listSource: 'fav:123'});
+  assert.deepEqual(collection.slice(collection.indexOf('--list-source'), collection.indexOf('--list-source') + 2), ['--list-source', 'fav:123']);
 });
 
 test('startVideo passes the verified runtime directory to link-core', async () => {
