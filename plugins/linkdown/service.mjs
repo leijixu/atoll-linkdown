@@ -126,6 +126,7 @@ export function publicTask(task) {
     batchId: task.batchId || '',
     state: task.state,
     error: task.error,
+    errorKind: task.errorKind || '',
     logs: task.logs.slice(-5),
     result: task.result,
     download: task.download === true,
@@ -1184,6 +1185,7 @@ export function createLinkdownService({
       } else {
         task.state = 'error';
         task.error = row?.error || row?.download?.error || row?.message || row?.download?.message || `视频核心退出 ${code}`;
+        task.errorKind = row?.errorKind || row?.download?.errorKind || '';
         if (task.ffmpeg?.fallback) task.error = `${task.ffmpeg.note} ${task.error}`.trim();
       }
       activeChild = null;
@@ -1420,6 +1422,7 @@ export function createLinkdownService({
     if (task.kind !== 'video-download') throw Error('只能重试视频下载任务');
     task.state = 'queued';
     task.error = '';
+    task.errorKind = '';
     task.logs = [];
     task.result = null;
     task.progress = null;

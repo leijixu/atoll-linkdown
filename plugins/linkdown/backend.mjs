@@ -55,6 +55,7 @@ createPlugin({
         url: String(params.url ?? ''),
         download: params.download === true,
         optionIndex: Number.isInteger(params.optionIndex) ? params.optionIndex : null,
+        needsFfmpeg: params.needsFfmpeg === true,
         listSource: String(params.listSource ?? ''),
       }),
     'linkdown.switchCollection': params => {

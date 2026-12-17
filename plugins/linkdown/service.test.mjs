@@ -748,9 +748,36 @@ test('link-core 解析失败只带 message 时把真实原因透传给任务', a
     await service.startVideo({url: 'https://example.com/broken.mp4', download: false});
     await waitFor(() => service.view().task?.state === 'running', '解析任务未启动');
     // link_core 的解析失败只写 message（无 error 字段），退出码非 0。
-    finishChild(child, {ok: false, message: '该视频是私享或需要登录', raw: 'ERROR: private'}, 1);
+    finishChild(child, {ok: false, message: '该视频是私享视频', errorKind: 'unavailable', raw: 'ERROR: private'}, 1);
     await waitFor(() => service.view().task?.state === 'error', '任务未进入错误态');
-    assert.equal(service.view().task.error, '该视频是私享或需要登录');
+    assert.equal(service.view().task.error, '该视频是私享视频');
+    assert.equal(service.view().task.errorKind, 'unavailable');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('link-core 下载失败时从 download.errorKind 透传归类', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-dl-errorkind-'));
+  const child = makeChild();
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: () => child,
+    });
+    await service.startVideo({url: 'https://example.com/a.mp4', download: true, optionIndex: 0});
+    await waitFor(() => service.view().task?.state === 'running', '下载任务未启动');
+    finishChild(child, {
+      ok: true,
+      options: [],
+      download: {ok: false, error: '网络连接失败：请检查网络或代理设置', errorKind: 'network'},
+    }, 1);
+    await waitFor(() => service.view().task?.state === 'error', '任务未进入错误态');
+    assert.equal(service.view().task.error, '网络连接失败：请检查网络或代理设置');
+    assert.equal(service.view().task.errorKind, 'network');
     await service.stop();
   } finally {
     fs.rmSync(data, {recursive: true, force: true});

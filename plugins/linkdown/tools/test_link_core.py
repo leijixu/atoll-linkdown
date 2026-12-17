@@ -154,6 +154,52 @@ class ErrorPayloadTests(unittest.TestCase):
         self.assertEqual(payload["error"], "失败")
 
 
+class ErrorKindTests(unittest.TestCase):
+    def test_login_errors(self):
+        self.assertEqual(LINK_CORE.classify_error("该内容需要登录：在 设置 → 网络与登录 里登录这个网站"), "login")
+        self.assertEqual(LINK_CORE.classify_error("登录已过期"), "login")
+
+    def test_unavailable_errors(self):
+        self.assertEqual(LINK_CORE.classify_error("[youtube] x: This video is unavailable"), "unavailable")
+        self.assertEqual(LINK_CORE.classify_error("该视频是私享视频"), "unavailable")
+        self.assertEqual(LINK_CORE.classify_error("This video is private"), "unavailable")
+        self.assertEqual(LINK_CORE.classify_error("视频不可用（可能已删除、私密或地区限制）"), "unavailable")
+        self.assertEqual(LINK_CORE.classify_error("视频为私密内容：需要用有权限的账号登录（设置 → 网络与登录）"), "unavailable")
+        self.assertEqual(LINK_CORE.classify_error("This video has been deleted"), "unavailable")
+        self.assertEqual(LINK_CORE.classify_error("视频不见了"), "unavailable")
+        self.assertEqual(LINK_CORE.classify_error(
+            "This video is no longer available because the YouTube account associated with this video has been terminated."
+        ), "unavailable")
+
+    def test_network_errors(self):
+        self.assertEqual(LINK_CORE.classify_error("网络连接失败：请检查网络或代理设置"), "network")
+        self.assertEqual(LINK_CORE.classify_error("YouTube 暂时拦截了当前网络（多半是代理 / VPN 节点被风控）"), "network")
+        self.assertEqual(LINK_CORE.classify_error(
+            "YouTube 暂时拦截了当前网络（多半是代理 / VPN 节点被风控）：换一个节点后重试；"
+            "经常出现的话，在 设置 → 网络与登录 里登录 YouTube"
+        ), "network")
+        self.assertEqual(LINK_CORE.classify_error("parse timeout"), "network")
+        self.assertEqual(LINK_CORE.classify_error("download timeout"), "network")
+        self.assertEqual(LINK_CORE.classify_error("请求过于频繁 (429)，请稍后再试"), "network")
+        self.assertEqual(LINK_CORE.classify_error("Connection terminated unexpectedly"), "network")
+        self.assertEqual(LINK_CORE.classify_error("HTTP Error 503 Service Unavailable"), "network")
+        self.assertEqual(LINK_CORE.classify_error("Sign in to confirm you are not a bot"), "network")
+
+    def test_region_errors(self):
+        self.assertEqual(LINK_CORE.classify_error("地区限制：请尝试更换代理节点"), "region")
+        self.assertEqual(LINK_CORE.classify_error("This video is unavailable in your country"), "region")
+        self.assertEqual(LINK_CORE.classify_error("This video is not available in your location"), "region")
+
+    def test_unknown_returns_empty(self):
+        self.assertEqual(LINK_CORE.classify_error(""), "")
+        self.assertEqual(LINK_CORE.classify_error("随便一个错误"), "")
+        self.assertEqual(LINK_CORE.classify_error("ffmpeg 处理失败（请确认程序目录下的 ffmpeg 文件夹完整）"), "")
+        self.assertEqual(LINK_CORE.classify_error("磁盘空间不足"), "")
+
+    def test_error_payload_includes_error_kind(self):
+        self.assertEqual(LINK_CORE.error_payload("需要登录", "")["errorKind"], "login")
+
+
 class YouTubeChannelTests(unittest.TestCase):
     def test_handle_root_and_tabs(self):
         self.assertEqual(

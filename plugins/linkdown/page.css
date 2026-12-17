@@ -28,6 +28,15 @@ button:disabled { opacity: .5; cursor: default; }
 .bili-head .muted { margin: 2px 0 0; }
 .path { margin-top: 8px; color: var(--dock-muted, #a1a1a6); font-size: 12px; word-break: break-all; }
 .error { min-height: 1.4em; margin: 8px 0 0; color: #c2413a; font-size: 12px; }
+.error-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, #e0a020 18%, transparent);
+  color: #e0a020;
+  font-size: 11px;
+}
 .status { margin: 8px 0 0; color: var(--dock-muted, #a1a1a6); font-size: 12px; }
 .status:empty { display: none; }
 .hidden { display: none !important; }

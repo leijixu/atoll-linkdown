@@ -68,10 +68,43 @@ def normalize_proxy(value):
     return proxy
 
 
+ERROR_KIND_RULES = (
+    # 先判地区限制：上游中文提示「地区限制：请尝试更换代理节点」里也含“代理”，不能被 network 抢走；
+    # 用带冒号的「地区限制：」避免命中泛化提示「视频不可用（可能已删除、私密或地区限制）」。
+    ("region", re.compile(
+        r"地区限制[：:]|geo.?restrict|not available in your (?:country|region|location)|"
+        r"in your country|your location|your country|your region", re.I)),
+    # 再判不可用：含账号终止/注销等，避免被 login 里宽泛的 account/账号 抢走。
+    ("unavailable", re.compile(
+        r"视频不可用|不可用|已删除|删除|不存在|私享|私密|下架|失效|视频不见了|"
+        r"private video|video is private|private content|video unavailable|"
+        r"this video is (?:is )?not available|video.*unavailable|unavailable.*video|"
+        r"has been removed|has been deleted|deleted|no longer available|not found|404|"
+        r"账号.*(?:注销|终止|封禁)|account.*(?:terminated|suspended|closed)|channel.*(?:terminated|deleted)", re.I)),
+    # not-a-bot / 网络拦截 提示里可能也出现「登录」，必须排在 login 之前归到 network。
+    ("network", re.compile(r"拦截了当前网络|not a bot|confirm you.re not a bot", re.I)),
+    ("login", re.compile(
+        r"需要登录|登录|会员|cookie|sign in|log ?in|login|logged|authentication|premium member|"
+        r"not a bot|confirm you.re not a bot|age.?restrict|members.only|账号|account|403|forbidden", re.I)),
+    ("network", re.compile(
+        r"网络|连接失败|超时|timeout|timed out|connection|getaddrinfo|network|ssl|tls|eof occurred|"
+        r"proxyerror|代理|proxy|dns|unreachable|429|too many requests|频繁|503|service unavailable", re.I)),
+)
+
+
+def classify_error(message):
+    """把错误文案粗分为 login/unavailable/network/region，用于界面提示；识别不了返回空串。"""
+    text = "" if message is None else str(message)
+    for kind, pattern in ERROR_KIND_RULES:
+        if pattern.search(text):
+            return kind
+    return ""
+
+
 def error_payload(message, raw):
     """解析失败时回给上层的结构：message 是给人看的真实原因，error 兼容旧读取方；raw 截断到 1000 字符。"""
     text = "" if message is None else str(message)
-    return {"message": text, "error": text, "raw": (raw or "")[:1000]}
+    return {"message": text, "error": text, "errorKind": classify_error(text), "raw": (raw or "")[:1000]}
 
 
 YT_CHANNEL_RE = re.compile(
@@ -352,7 +385,8 @@ def main():
     worker = core.Parser(lambda: settings, log, workers=1)
     worker.submit(args.url, ok, error, expand, probe=True)
     if not done.wait(args.max_seconds):
-        print(json.dumps({"ok": False, "error": "parse timeout"}, ensure_ascii=False))
+        print(json.dumps({"ok": False, "error": "parse timeout", "message": "parse timeout",
+                          "errorKind": classify_error("parse timeout")}, ensure_ascii=False))
         sys.stdout.flush()
         os._exit(1)
     worker.pool.shutdown(wait=False)
@@ -414,7 +448,7 @@ def main():
                 prefer_kind=args.prefer_kind,
             )
         except ValueError as error:
-            result["download"] = {"ok": False, "error": str(error)}
+            result["download"] = {"ok": False, "error": str(error), "errorKind": classify_error(error)}
             print(json.dumps(result, ensure_ascii=False))
             sys.stdout.flush()
             os._exit(1)
@@ -423,6 +457,7 @@ def main():
                 "ok": False,
                 "needsFfmpeg": True,
                 "error": "该清晰度需要视频合并组件（ffmpeg），组件未就绪；可改用单流清晰度，或在插件页重试下载组件。",
+                "errorKind": "",
             }
             print(json.dumps(result, ensure_ascii=False))
             sys.stdout.flush()
@@ -452,7 +487,7 @@ def main():
             time.sleep(0.5)
         if task.active:
             manager.cancel(task)
-            result["download"] = {"ok": False, "error": "download timeout", "updates": updates[-10:]}
+            result["download"] = {"ok": False, "error": "download timeout", "errorKind": classify_error("download timeout"), "updates": updates[-10:]}
             print(json.dumps(result, ensure_ascii=False))
             os._exit(1)
         result["download"] = {
@@ -461,6 +496,7 @@ def main():
             "filepath": task.filepath,
             "bytes": os.path.getsize(task.filepath) if task.filepath and os.path.exists(task.filepath) else 0,
             "error": task.error,
+            "errorKind": classify_error(task.error),
             "updates": updates[-10:],
         }
     print(json.dumps(result, ensure_ascii=False))

@@ -50,6 +50,16 @@ const phaseLabels = {
   install: '安装',
   ready: '完成',
 };
+const errorKindLabels = {
+  login: '需要登录或权限',
+  unavailable: '资源不可用',
+  network: '网络问题',
+  region: '地区限制',
+};
+const errorTagHtml = task => {
+  const label = task?.errorKind && errorKindLabels[task.errorKind];
+  return label ? `<span class="error-tag">${esc(label)}</span>` : '';
+};
 
 function error(message) {
   $('error').textContent = message || '';
@@ -204,7 +214,7 @@ function renderQueue() {
       <div class="queue-actions">${actions}</div>
       <span class="queue-meta">${esc(label)}${stage ? ` · ${esc(stage)}` : ''}${pct > 0 ? ` · ${pct}%` : ''}${speed ? ` · ${esc(speed)}` : ''}${eta ? ` · ${esc(eta)}` : ''}</span>
       ${showProgress ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ''}
-      ${task.error ? `<p class="error">${esc(task.error)}</p>` : ''}
+      ${task.error ? `<p class="error">${errorTagHtml(task)}${esc(task.error)}</p>` : ''}
     </div>`;
   }).join('');
 }
@@ -310,12 +320,14 @@ function render() {
       <div class="task-line"><span>${esc(task.kind === 'video-download' ? '视频下载' : '视频解析')}</span><span>${esc(task.state)}</span></div>
       <div class="progress"><i style="width:${Math.max(0, Math.min(100, progress))}%"></i></div>
       <div class="task-line"><span>${esc(task.result?.download?.filepath || task.url)}</span><small>${percent(task)}</small></div>
-      ${task.error ? `<p class="error">${esc(task.error)}</p>` : ''}
+      ${task.error ? `<p class="error">${errorTagHtml(task)}${esc(task.error)}</p>` : ''}
       ${task.ffmpeg?.fallback ? `<p class="error">${esc(task.ffmpeg.note)}</p>` : ''}
       ${task.state === 'running' ? '<button id="cancel-task">取消</button>' : ''}
+      ${task.state === 'error' ? '<button id="retry-task">重试</button>' : ''}
       ${task.logs?.length ? `<pre>${esc(task.logs.join('\n'))}</pre>` : ''}
     `;
     $('cancel-task')?.addEventListener('click', () => cancelTask());
+    $('retry-task')?.addEventListener('click', () => retryTask());
   }
 
   if (state.panTasks.length) {
@@ -530,6 +542,16 @@ async function cancelTask() {
     render();
   } catch (reason) {
     error(reason.message);
+  }
+}
+
+function retryTask() {
+  const task = state.task;
+  if (!task?.url) return;
+  if (task.kind === 'video-download') {
+    startVideo(task.url, true, Number.isInteger(task.optionIndex) ? task.optionIndex : null, task.ffmpeg?.required === true);
+  } else {
+    startVideo(task.url, false);
   }
 }
 
