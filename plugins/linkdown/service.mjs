@@ -14,6 +14,8 @@ const FILENAME_TEMPLATES = new Set(['title_quality', 'title', 'title_id', 'uploa
 const CODEC_PREFERENCES = new Set(['compat', 'quality', 'best']);
 const SUBFOLDER_MODES = new Set(['none', 'platform', 'platform_uploader']);
 const SUB_LANGS = new Set(['zh_orig', 'zh', 'all']);
+const BATCH_QUALITIES = new Set(['best', '1080', '720', '480', 'audio']);
+const QUEUE_CONCURRENCY = {min: 1, max: 4};
 const PROXY_SCHEMES = new Set(['http:', 'https:', 'socks5:', 'socks5h:']);
 const MAX_PROXY = 500;
 
@@ -39,7 +41,8 @@ export function validateSettingsPatch(patch) {
   const allowed = new Set([
     'downloadDir', 'filenameTemplate', 'codecPreference', 'subfolder',
     'saveCover', 'embedCover', 'saveSubs', 'saveDanmaku', 'burnDanmaku', 'subLangs',
-    'proxy', 'connections', 'fragmentThreads', 'cookieBrowser',
+    'proxy', 'connections', 'fragmentThreads', 'cookieBrowser', 'batchQuality',
+    'queueConcurrency',
   ]);
   for (const key of Object.keys(patch)) {
     if (!allowed.has(key)) throw Error(`未知设置项：${key}`);
@@ -102,6 +105,17 @@ export function validateSettingsPatch(patch) {
     const value = patch.cookieBrowser.trim().toLowerCase();
     if (value && !BROWSER_COOKIE_SOURCES.has(value)) throw Error('不支持的浏览器 Cookie 来源');
     next.cookieBrowser = value;
+  }
+  if ('batchQuality' in patch) {
+    if (!BATCH_QUALITIES.has(patch.batchQuality)) throw Error('不支持的清晰度偏好');
+    next.batchQuality = patch.batchQuality;
+  }
+  if ('queueConcurrency' in patch) {
+    const value = patch.queueConcurrency;
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < QUEUE_CONCURRENCY.min || value > QUEUE_CONCURRENCY.max) {
+      throw Error('队列并发数必须是 1–4');
+    }
+    next.queueConcurrency = value;
   }
   return next;
 }
@@ -412,8 +426,7 @@ export function createLinkdownService({
   });
   const tasks = new Map();
   let latestTask = null;
-  let activeTask = null;
-  let activeChild = null;
+  const runningTasks = new Set();
   let nextTask = 0;
   let videoQueue = [];
   let batchTaskIds = [];
@@ -439,6 +452,8 @@ export function createLinkdownService({
     connections: 1,
     fragmentThreads: 1,
     cookieBrowser: '',
+    batchQuality: 'best',
+    queueConcurrency: 1,
   };
   let runtimeInstallState = {state: 'idle', phase: '', received: 0, total: 0, percent: 0, startedAt: '', finishedAt: '', error: ''};
   let runtimeInstallTask = null;
@@ -489,6 +504,8 @@ export function createLinkdownService({
       connections: settings.connections,
       fragmentThreads: settings.fragmentThreads,
       cookieBrowser: settings.cookieBrowser,
+      batchQuality: settings.batchQuality,
+      queueConcurrency: settings.queueConcurrency,
     });
     if (context.storage?.write) await context.storage.write('config', 'settings.json', text);
     else fs.writeFileSync(path.join(dataRoot, 'settings.json'), text);
@@ -614,6 +631,17 @@ export function createLinkdownService({
     return view();
   }
 
+  async function deleteHistoryMany(ids) {
+    const selected = new Set((Array.isArray(ids) ? ids : []).map(String));
+    if (!selected.size) throw Error('请选择要删除的记录');
+    const before = downloadHistory.length;
+    downloadHistory = downloadHistory.filter(item => !selected.has(item.id));
+    if (downloadHistory.length === before) throw Error('没有匹配的下载记录');
+    persistHistory();
+    await historyWrite;
+    return view();
+  }
+
   async function retryDownload(id) {
     const row = downloadHistory.find(item => item.id === String(id));
     if (!row) throw Error('下载记录不存在');
@@ -711,6 +739,7 @@ export function createLinkdownService({
       videoQueue = [...pausedIds, ...videoQueue.filter(id => !pausedIds.includes(id))];
     }
     pumpVideoQueue();
+    persistQueue();
     return view();
   }
 
@@ -723,6 +752,7 @@ export function createLinkdownService({
 
   async function updateSettings(patch) {
     await saveSettings(patch);
+    pumpVideoQueue();
     return view();
   }
 
@@ -899,6 +929,8 @@ export function createLinkdownService({
         connections: settings.connections,
         fragmentThreads: settings.fragmentThreads,
         cookieBrowser: settings.cookieBrowser,
+        batchQuality: settings.batchQuality,
+        queueConcurrency: settings.queueConcurrency,
         error: settingsError,
       },
       task: publicTask(latestTask),
@@ -1031,10 +1063,6 @@ export function createLinkdownService({
     return {started: true};
   }
 
-  function taskIsActive(task) {
-    return !!task && (task.state === 'starting' || task.state === 'running');
-  }
-
   function videoQueueView() {
     return batchTaskIds.map(id => publicTask(tasks.get(id))).filter(Boolean);
   }
@@ -1111,13 +1139,13 @@ export function createLinkdownService({
       task.error = error.message || '视频核心启动失败';
       recordDownload(task);
       persistQueue();
-      activeChild = null;
-      if (activeTask === task) activeTask = null;
+      task.child = null;
+      runningTasks.delete(task.id);
       pumpVideoQueue();
       return;
     }
-    activeChild = child;
-    activeTask = task;
+    task.child = child;
+    runningTasks.add(task.id);
     task.state = 'running';
     persistQueue();
     let stdout = '';
@@ -1162,17 +1190,17 @@ export function createLinkdownService({
       if (task.logs.length > 20) task.logs.shift();
     });
     child.on('error', error => {
-      if (task.state === 'cancelled' || activeChild !== child) return;
+      if (task.state === 'cancelled' || task.child !== child) return;
       task.state = 'error';
       task.error = error.message || '视频核心启动失败';
       recordDownload(task);
       persistQueue();
-      activeChild = null;
-      if (activeTask === task) activeTask = null;
+      task.child = null;
+      runningTasks.delete(task.id);
       pumpVideoQueue();
     });
     child.on('exit', code => {
-      if (task.state === 'cancelled' || activeChild !== child) return;
+      if (task.state === 'cancelled' || task.child !== child) return;
       const row = lastRow || parseJsonLine(stdout);
       if (!task.download && row?.ok && Array.isArray(row.options)) {
         // 解析完成后提前算出“选哪档要合并”，让页面在点下载前就知道会不会触发 runtime。
@@ -1188,8 +1216,8 @@ export function createLinkdownService({
         task.errorKind = row?.errorKind || row?.download?.errorKind || '';
         if (task.ffmpeg?.fallback) task.error = `${task.ffmpeg.note} ${task.error}`.trim();
       }
-      activeChild = null;
-      if (activeTask === task) activeTask = null;
+      task.child = null;
+      runningTasks.delete(task.id);
       recordDownload(task);
       persistQueue();
       pumpVideoQueue();
@@ -1202,7 +1230,7 @@ export function createLinkdownService({
     task.state = 'starting';
     task.progress = null;
     task.ffmpeg = {...task.ffmpeg, state: 'starting', reason: 'runtime'};
-    activeTask = task;
+    runningTasks.add(task.id);
     const required = task.preferKind !== 'audio' || settings.burnDanmaku === true;
     let resolved;
     try {
@@ -1210,7 +1238,7 @@ export function createLinkdownService({
     } catch (error) {
       if (task.runToken !== token) return;
       if (task.state === 'cancelled') {
-        if (activeTask === task) activeTask = null;
+        runningTasks.delete(task.id);
         pumpVideoQueue();
         return;
       }
@@ -1218,13 +1246,13 @@ export function createLinkdownService({
       task.error = error.message || '视频合并组件准备失败';
       recordDownload(task);
       persistQueue();
-      if (activeTask === task) activeTask = null;
+      runningTasks.delete(task.id);
       pumpVideoQueue();
       return;
     }
     if (task.runToken !== token) return;
     if (task.state !== 'starting') {
-      if (activeTask === task) activeTask = null;
+      runningTasks.delete(task.id);
       pumpVideoQueue();
       return;
     }
@@ -1234,13 +1262,18 @@ export function createLinkdownService({
 
   function pumpVideoQueue() {
     if (queuePaused) return;
-    if (taskIsActive(activeTask)) return;
-    while (videoQueue.length) {
-      const id = videoQueue.shift();
-      const task = tasks.get(id);
-      if (!task || task.state !== 'queued') continue;
-      void startQueuedTask(task);
-      return;
+    const cap = Math.max(1, Math.min(QUEUE_CONCURRENCY.max, Number(settings.queueConcurrency) || 1));
+    while (runningTasks.size < cap) {
+      let started = false;
+      while (videoQueue.length) {
+        const id = videoQueue.shift();
+        const task = tasks.get(id);
+        if (!task || task.state !== 'queued') continue;
+        void startQueuedTask(task);
+        started = true;
+        break;
+      }
+      if (!started) break;
     }
   }
 
@@ -1284,7 +1317,7 @@ export function createLinkdownService({
       ids.push(id);
       if (!firstTask) firstTask = task;
     }
-    if (!taskIsActive(activeTask)) latestTask = firstTask;
+    if (runningTasks.size === 0) latestTask = firstTask;
     queuePaused = false;
     pumpVideoQueue();
     persistQueue();
@@ -1292,7 +1325,7 @@ export function createLinkdownService({
   }
 
   async function startVideo({url, download = false, optionIndex = null, needsFfmpeg = null, listSource = '', myFavs = false}) {
-    if (taskIsActive(activeTask)) throw Error('已有视频任务正在进行');
+    if (runningTasks.size > 0) throw Error('已有视频任务正在进行');
     const target = validateUrl(url);
     // 首次需要高质量合并/转码时才下载 runtime。判断依据优先级：
     // 1) 页面传来的 needsFfmpeg（按解析结果算好）；2) 最近一次解析结果的对应选项。
@@ -1316,7 +1349,7 @@ export function createLinkdownService({
     };
     tasks.set(id, task);
     latestTask = task;
-    activeTask = task;
+    runningTasks.add(id);
     let resolved;
     try {
       resolved = await resolveVideoRuntime(required);
@@ -1325,12 +1358,12 @@ export function createLinkdownService({
       task.error = error.message || '视频核心准备失败';
       recordDownload(task);
       persistQueue();
-      if (activeTask === task) activeTask = null;
+      runningTasks.delete(id);
       pumpVideoQueue();
       throw error;
     }
     if (task.state === 'cancelled') {
-      if (activeTask === task) activeTask = null;
+      runningTasks.delete(id);
       pumpVideoQueue();
       return {id, ffmpeg: {...task.ffmpeg}};
     }
@@ -1365,13 +1398,13 @@ export function createLinkdownService({
       persistQueue();
       return view();
     }
-    if ((task.state === 'starting' || task.state === 'running') && activeTask === task) {
+    if (task.state === 'starting' || task.state === 'running') {
       task.state = 'cancelled';
-      if (activeChild) {
-        activeChild.kill();
-        activeChild = null;
+      if (task.child) {
+        task.child.kill();
+        task.child = null;
       }
-      activeTask = null;
+      runningTasks.delete(task.id);
       persistQueue();
       pumpVideoQueue();
     }
@@ -1382,16 +1415,32 @@ export function createLinkdownService({
     const task = tasks.get(Number(id));
     if (!task) throw Error('未知任务');
     if (!task.batchId) throw Error('只能暂停队列中的视频任务');
-    if ((task.state !== 'running' && task.state !== 'starting') || activeTask !== task) {
+    if (task.state !== 'running' && task.state !== 'starting') {
       throw Error('当前任务不能暂停');
     }
     task.state = 'paused';
-    if (activeChild) {
-      activeChild.kill();
-      activeChild = null;
+    if (task.child) {
+      task.child.kill();
+      task.child = null;
     }
-    activeTask = null;
+    runningTasks.delete(task.id);
     queuePaused = true;
+    persistQueue();
+    return view();
+  }
+
+  // 全局暂停：暂停所有正在进行的下载并停止调度；保留 .part 进度，继续时恢复。
+  function pauseQueue() {
+    queuePaused = true;
+    for (const id of [...runningTasks]) {
+      const task = tasks.get(id);
+      if (!task) { runningTasks.delete(id); continue; }
+      if (task.state === 'running' || task.state === 'starting') {
+        task.state = 'paused';
+        if (task.child) { try { task.child.kill(); } catch {} task.child = null; }
+      }
+      runningTasks.delete(id);
+    }
     persistQueue();
     return view();
   }
@@ -1406,12 +1455,14 @@ export function createLinkdownService({
       if (task) task.state = 'cancelled';
     }
     videoQueue = [];
-    if (activeChild) {
-      activeChild.kill();
-      activeChild = null;
+    for (const id of [...runningTasks]) {
+      const task = tasks.get(id);
+      if (task) {
+        if (task.child) { try { task.child.kill(); } catch {} task.child = null; }
+        task.state = 'cancelled';
+      }
     }
-    if (activeTask) activeTask.state = 'cancelled';
-    activeTask = null;
+    runningTasks.clear();
     await pan.stop();
   }
 
@@ -1428,7 +1479,7 @@ export function createLinkdownService({
     task.progress = null;
     task.ffmpeg = {...task.ffmpeg, state: 'queued', fallback: false, reason: 'queued', note: ''};
     if (!videoQueue.includes(task.id)) videoQueue.push(task.id);
-    if (!taskIsActive(activeTask)) latestTask = task;
+    if (runningTasks.size === 0) latestTask = task;
     queuePaused = false;
     persistQueue();
     pumpVideoQueue();
@@ -1457,10 +1508,12 @@ export function createLinkdownService({
     enqueueVideos,
     retryVideo,
     pauseVideo,
+    pauseQueue,
     resumeQueue,
     openHistoryFolder,
     openHistoryFile,
     deleteHistory,
+    deleteHistoryMany,
     clearHistory,
     retryDownload,
     cancel,

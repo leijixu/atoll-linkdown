@@ -12,12 +12,15 @@ const state = {
   queuePaused: false,
   history: [],
   historyFilter: 'all',
+  historySelected: new Set(),
   panTasks: [],
   settings: null,
   dialog: null,
   runtime: null,
   bili: {account: null, loggedIn: false, checked: false},
   busy: false,
+  batchQualityInit: false,
+  queueConcurrencyInit: false,
 };
 try {
   window.Atoll?.theme?.follow?.(true);
@@ -186,6 +189,7 @@ function renderQueue() {
   const done = queue.filter(task => task.state === 'done').length;
   $('queue-count').textContent = `${done}/${queue.length} 完成`;
   $('queue-resume').classList.toggle('hidden', !state.queuePaused || !queue.some(task => ['queued', 'paused'].includes(task.state)));
+  $('queue-pause-all').classList.toggle('hidden', !queue.some(task => ['starting', 'running'].includes(task.state)));
   $('queue-entries').innerHTML = queue.map(task => {
     const download = task.result?.download;
     const live = task.progress || {};
@@ -223,6 +227,8 @@ function renderHistory() {
   const all = state.history || [];
   $('history-card').classList.toggle('hidden', !all.length);
   if (!all.length) return;
+  const known = new Set(all.map(row => row.id));
+  state.historySelected = new Set([...state.historySelected].filter(id => known.has(id)));
   const rows = state.historyFilter === 'all'
     ? all
     : all.filter(row => row.state === state.historyFilter);
@@ -231,7 +237,7 @@ function renderHistory() {
     const finished = row.finishedAt ? new Date(row.finishedAt).toLocaleString('zh-CN', {hour12: false}) : '';
     const size = bytes(row.bytes);
     return `<div class="entry history-entry">
-      <span class="queue-title">${esc(row.title || row.url)}</span>
+      <label class="history-select"><input type="checkbox" data-history-select="${esc(row.id)}"${state.historySelected.has(row.id) ? ' checked' : ''}><span class="queue-title">${esc(row.title || row.url)}</span></label>
       <div class="queue-actions">
         <button data-history-action="folder" data-id="${esc(row.id)}">打开目录</button>
         ${row.filepath ? `<button data-history-action="file" data-id="${esc(row.id)}">打开文件</button>` : ''}
@@ -341,6 +347,14 @@ function render() {
 async function refresh() {
   const view = await call('linkdown.view');
   state.settings = view.settings;
+  if (!state.batchQualityInit && state.settings) {
+    if (state.settings.batchQuality) $('batch-quality').value = state.settings.batchQuality;
+    state.batchQualityInit = true;
+  }
+  if (!state.queueConcurrencyInit && state.settings) {
+    $('queue-concurrency').value = String(state.settings.queueConcurrency || 1);
+    state.queueConcurrencyInit = true;
+  }
   state.dialog = view.dialog;
   state.task = view.task;
   state.videoQueue = Array.isArray(view.videoQueue) ? view.videoQueue : [];
@@ -832,8 +846,15 @@ $('queue-resume').onclick = async () => {
   }
 };
 $('history-entries').onclick = handleHistoryAction;
+$('history-entries').onchange = event => {
+  const box = event.target.closest?.('[data-history-select]');
+  if (!box) return;
+  if (box.checked) state.historySelected.add(box.dataset.historySelect);
+  else state.historySelected.delete(box.dataset.historySelect);
+};
 $('history-filter').onchange = event => {
   state.historyFilter = event.target.value;
+  state.historySelected = new Set();
   renderHistory();
 };
 $('history-clear').onclick = async () => {
@@ -843,11 +864,90 @@ $('history-clear').onclick = async () => {
   try {
     const view = await call('linkdown.clearHistory');
     state.history = Array.isArray(view?.history) ? view.history : [];
+    state.historySelected = new Set();
     render();
   } catch (reason) {
     error(reason.message);
   }
 };
+$('history-delete-selected').onclick = deleteSelectedHistory;
+$('queue-pause-all').onclick = pauseAllQueue;
+$('queue-retry-failed').onclick = retryFailedQueue;
+$('queue-cancel-queued').onclick = cancelQueued;
+$('queue-concurrency').onchange = () => {
+  const value = Number($('queue-concurrency').value);
+  state.settings = {...(state.settings || {}), queueConcurrency: value};
+  call('linkdown.saveSettings', {queueConcurrency: value}).catch(() => {});
+};
+$('batch-quality').onchange = () => {
+  const value = $('batch-quality').value;
+  state.settings = {...(state.settings || {}), batchQuality: value};
+  call('linkdown.saveSettings', {batchQuality: value}).catch(() => {});
+};
+
+function applyQueueView(view) {
+  if (Array.isArray(view?.videoQueue)) state.videoQueue = view.videoQueue;
+  if (view?.task) state.task = view.task;
+  if (typeof view?.queuePaused === 'boolean') state.queuePaused = view.queuePaused;
+  render();
+  poll();
+}
+
+async function retryFailedQueue() {
+  const failed = (state.videoQueue || []).filter(task => ['error', 'cancelled'].includes(task.state));
+  if (!failed.length) return error('没有失败或取消的任务');
+  error('');
+  try {
+    let view = null;
+    for (const task of failed) view = await call('linkdown.retryVideo', {id: task.id});
+    if (view) applyQueueView(view);
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
+async function cancelQueued() {
+  const queued = (state.videoQueue || []).filter(task => task.state === 'queued');
+  if (!queued.length) return error('没有排队中的任务');
+  error('');
+  try {
+    let view = null;
+    for (const task of queued) {
+      const current = (state.videoQueue || []).find(row => row.id === task.id);
+      if (!current || current.state !== 'queued') continue;
+      view = await call('linkdown.cancel', {id: task.id});
+    }
+    if (view) applyQueueView(view);
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
+async function pauseAllQueue() {
+  error('');
+  try {
+    const view = await call('linkdown.pauseQueue');
+    applyQueueView(view);
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
+async function deleteSelectedHistory() {
+  const ids = [...state.historySelected];
+  if (!ids.length) return error('请勾选要删除的记录');
+  if (!window.confirm(`删除选中的 ${ids.length} 条记录？只改记录，不删文件。`)) return;
+  error('');
+  try {
+    const view = await call('linkdown.deleteHistoryMany', {ids});
+    state.historySelected = new Set();
+    if (Array.isArray(view?.history)) state.history = view.history;
+    render();
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
 $('video-download').onclick = () => {
   const option = document.querySelector('input[name="quality"]:checked');
   if (!option || !state.video?.url) return error('请先解析并选择清晰度');

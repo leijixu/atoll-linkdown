@@ -121,7 +121,18 @@
       <section id="queue-card" class="card hidden">
         <div class="queue-head">
           <h2>下载队列 <span id="queue-count" class="muted"></span></h2>
-          <button id="queue-resume" class="primary hidden">继续队列</button>
+          <div class="queue-head-actions">
+            <select id="queue-concurrency" title="队列并发数" aria-label="队列并发数">
+              <option value="1">并发 1</option>
+              <option value="2">并发 2</option>
+              <option value="3">并发 3</option>
+              <option value="4">并发 4</option>
+            </select>
+            <button id="queue-pause-all">全部暂停</button>
+            <button id="queue-retry-failed">重试失败</button>
+            <button id="queue-cancel-queued">取消排队</button>
+            <button id="queue-resume" class="primary hidden">继续队列</button>
+          </div>
         </div>
         <div id="queue-entries" class="entries"></div>
       </section>
@@ -135,6 +146,7 @@
               <option value="done">已完成</option>
               <option value="error">失败</option>
             </select>
+            <button id="history-delete-selected">删除选中</button>
             <button id="history-clear">清空记录</button>
           </div>
         </div>
@@ -161,7 +173,7 @@
 
       <section class="card settings-card">
         <h2>通用</h2>
-        <p class="muted">下载位置、文件名格式和编码偏好。清晰度仍在每次解析后单独选择。</p>
+        <p class="muted">下载位置、文件名格式和编码偏好。清晰度在每次解析 / 选集时选择，并记住上次选择。</p>
         <label class="label" for="settings-download-dir">下载目录</label>
         <div id="dir-controls">
           <input id="settings-download-dir" readonly>

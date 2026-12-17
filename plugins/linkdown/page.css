@@ -94,6 +94,9 @@ button:disabled { opacity: .5; cursor: default; }
 .queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .queue-head h2 { margin: 0; }
 .queue-head button { margin: 0; }
+.queue-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.queue-head-actions select { width: auto; min-width: 88px; margin: 0; }
+.history-select { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .history-head h2 { margin: 0; }
 .history-tools { display: flex; align-items: center; gap: 8px; }

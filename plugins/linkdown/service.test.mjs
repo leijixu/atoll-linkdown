@@ -63,6 +63,11 @@ test('设置只接受已知字段和合法范围', () => {
   assert.throws(() => validateSettingsPatch({proxy: 'ftp://example.com'}), /代理只支持/);
   assert.throws(() => validateSettingsPatch({connections: 0}), /连接数/);
   assert.throws(() => validateSettingsPatch({fragmentThreads: 17}), /线程数/);
+  assert.deepEqual(validateSettingsPatch({batchQuality: '1080'}), {batchQuality: '1080'});
+  assert.throws(() => validateSettingsPatch({batchQuality: 'bad'}), /清晰度偏好/);
+  assert.deepEqual(validateSettingsPatch({queueConcurrency: 2}), {queueConcurrency: 2});
+  assert.throws(() => validateSettingsPatch({queueConcurrency: 0}), /并发/);
+  assert.throws(() => validateSettingsPatch({queueConcurrency: 5}), /并发/);
 });
 
 test('设置保存后可从 view 读取并持久化', async () => {
@@ -88,6 +93,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
       connections: 6,
       fragmentThreads: 3,
       cookieBrowser: 'edge',
+      batchQuality: '720',
     });
     assert.equal(view.settings.downloadDir, downloadDir);
     assert.equal(view.settings.filenameTemplate, 'uploader_title');
@@ -102,6 +108,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(view.settings.connections, 6);
     assert.equal(view.settings.fragmentThreads, 3);
     assert.equal(view.settings.cookieBrowser, 'edge');
+    assert.equal(view.settings.batchQuality, '720');
     const saved = JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8'));
     assert.equal(saved.filenameTemplate, 'uploader_title');
     assert.equal(saved.connections, 6);
@@ -110,6 +117,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(saved.saveSubs, true);
     assert.equal(saved.saveDanmaku, true);
     assert.equal(saved.burnDanmaku, true);
+    assert.equal(saved.batchQuality, '720');
     assert.equal(saved.subLangs, 'zh');
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
@@ -778,6 +786,140 @@ test('link-core 下载失败时从 download.errorKind 透传归类', async () =>
     await waitFor(() => service.view().task?.state === 'error', '任务未进入错误态');
     assert.equal(service.view().task.error, '网络连接失败：请检查网络或代理设置');
     assert.equal(service.view().task.errorKind, 'network');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('deleteHistoryMany removes only selected records and keeps files', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-hist-many-'));
+  const file = path.join(data, 'downloads', 'keep.mp4');
+  try {
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, 'video');
+    fs.writeFileSync(path.join(data, 'history.json'), JSON.stringify([
+      {id: 'a', url: 'https://example.com/a.mp4', title: 'A', state: 'done', filepath: file},
+      {id: 'b', url: 'https://example.com/b.mp4', title: 'B', state: 'error'},
+      {id: 'c', url: 'https://example.com/c.mp4', title: 'C', state: 'done'},
+    ]));
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: () => {
+        const child = new EventEmitter();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.stdin = {
+          write(line) {
+            const message = JSON.parse(line);
+            if (message.method === 'shutdown') {
+              child.stdout.write(JSON.stringify({id: message.id, result: {}}) + '\n');
+              setTimeout(() => { child.exitCode = 0; child.emit('exit', 0); }, 20);
+            }
+          },
+        };
+        child.exitCode = null;
+        child.kill = () => { child.exitCode = 0; child.emit('exit', 0); };
+        setImmediate(() => child.stdout.write(JSON.stringify({event: 'ready', data: {version: 'test'}}) + '\n'));
+        return child;
+      },
+    });
+    await service.start();
+    assert.equal(service.view().history.length, 3);
+    const view = await service.deleteHistoryMany(['a', 'c']);
+    assert.equal(view.history.length, 1);
+    assert.equal(view.history[0].id, 'b');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const saved = JSON.parse(fs.readFileSync(path.join(data, 'history.json'), 'utf8'));
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].id, 'b');
+    assert.equal(fs.existsSync(file), true);
+    await assert.rejects(() => service.deleteHistoryMany([]), /请选择/);
+    await assert.rejects(() => service.deleteHistoryMany(['zzz']), /没有匹配/);
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('队列并发上限：并发 2 时两集同时下载', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-concurrency-'));
+  const spawns = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.updateSettings({queueConcurrency: 2});
+    service.enqueueVideos({
+      items: [
+        {url: 'https://example.com/a.mp4', title: 'P1'},
+        {url: 'https://example.com/b.mp4', title: 'P2'},
+        {url: 'https://example.com/c.mp4', title: 'P3'},
+      ],
+      preferKind: 'video',
+      preferRes: 1080,
+    });
+    await waitFor(() => spawns.length === 2, '并发 2 应同时启动两集');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(spawns.length, 2, '第三集不应在有空位前启动');
+    finishChild(spawns[0].child, {ok: true, options: [], download: {ok: true, filepath: 'a.mp4'}});
+    await waitFor(() => spawns.length === 3, '完成一集后应启动第三集');
+    finishChild(spawns[1].child, {ok: true, options: [], download: {ok: true, filepath: 'b.mp4'}});
+    finishChild(spawns[2].child, {ok: true, options: [], download: {ok: true, filepath: 'c.mp4'}});
+    await waitFor(() => service.view().videoQueue.every(task => task.state === 'done'), '并发行列未全部完成');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('全局暂停暂停所有进行中的下载，继续后重新启动', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-pause-all-'));
+  const spawns = [];
+  const kills = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        child.kill = () => { kills.push(child); };
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.updateSettings({queueConcurrency: 2});
+    service.enqueueVideos({
+      items: [
+        {url: 'https://example.com/a.mp4', title: 'P1'},
+        {url: 'https://example.com/b.mp4', title: 'P2'},
+      ],
+      preferKind: 'video',
+      preferRes: 720,
+    });
+    await waitFor(() => spawns.length === 2, '并发 2 应同时启动');
+    const paused = service.pauseQueue();
+    assert.equal(paused.queuePaused, true);
+    assert.equal(paused.videoQueue.filter(task => task.state === 'paused').length, 2);
+    assert.equal(kills.length, 2, '全局暂停应杀掉两路子进程');
+    const resumed = service.resumeQueue();
+    assert.equal(resumed.queuePaused, false);
+    await waitFor(() => spawns.length === 4, '继续后应重新启动两集');
+    finishChild(spawns[2].child, {ok: true, options: [], download: {ok: true}});
+    finishChild(spawns[3].child, {ok: true, options: [], download: {ok: true}});
+    await waitFor(() => service.view().videoQueue.every(task => task.state === 'done'), '继续后未完成');
     await service.stop();
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
