@@ -55,6 +55,17 @@ function error(message) {
   $('error').textContent = message || '';
 }
 
+function setStatus(message) {
+  $('status').textContent = message || '';
+}
+
+function setActionsBusy(busy) {
+  for (const id of ['detect', 'parse', 'paste']) {
+    const el = $(id);
+    if (el) el.disabled = !!busy;
+  }
+}
+
 function renderRuntime() {
   const runtime = state.runtime;
   const installation = runtime?.installation || {};
@@ -240,6 +251,7 @@ function render() {
   $('task-card').classList.toggle('hidden', !state.task || taskInQueue || parseDoneInCollection);
   $('pan-card').classList.toggle('hidden', !state.panTasks.length);
   $('error').textContent = state.settings?.error || state.dialog?.error || '';
+  setActionsBusy(!!state.task && (state.task.state === 'starting' || state.task.state === 'running'));
   renderRuntime();
   renderCollection();
   renderQueue();
@@ -346,6 +358,11 @@ async function refresh() {
       }
     }
   }
+  // 任务结束后清掉「解析中…/提交下载…」这类瞬时状态；真正的错误由任务卡展示。
+  if (state.task && (state.task.state === 'done' || state.task.state === 'error')) {
+    const hint = $('status')?.textContent || '';
+    if (hint === '解析中…' || hint === '提交下载…') setStatus('');
+  }
   try {
     state.panTasks = await call('linkdown.tasks');
   } catch {
@@ -389,12 +406,25 @@ function poll() {
 
 async function detect() {
   error('');
+  const text = $('input').value.trim();
+  if (!text) {
+    error('请先粘贴链接或分享文案');
+    $('input').focus();
+    return;
+  }
+  setActionsBusy(true);
+  setStatus('识别中…');
   try {
-    state.detect = await call('linkdown.detect', {text: $('input').value});
+    state.detect = await call('linkdown.detect', {text});
     state.share = null;
+    const count = (state.detect?.shares?.length || 0) + (state.detect?.direct?.length || 0);
+    setStatus(count ? `识别到 ${count} 个可下载链接` : '未识别到链接，可直接点「解析视频」试试');
     render();
   } catch (reason) {
+    setStatus('');
     error(reason.message);
+  } finally {
+    setActionsBusy(false);
   }
 }
 
@@ -414,6 +444,12 @@ async function startVideo(url, download = false, optionIndex = null, needsFfmpeg
   if (!keepCollectionReturn) state.collectionReturn = null;
   state.expandPinned = false;
   error('');
+  if (!String(url || '').trim()) {
+    error('请先粘贴链接或分享文案');
+    $('input').focus();
+    return;
+  }
+  setStatus(download ? '提交下载…' : '解析中…');
   try {
     const row = await call('linkdown.startVideo', {url, download, optionIndex, needsFfmpeg: needsFfmpeg === true});
     if (!download) {
@@ -436,6 +472,7 @@ async function startVideo(url, download = false, optionIndex = null, needsFfmpeg
     render();
     poll();
   } catch (reason) {
+    setStatus('');
     error(reason.message);
   }
 }
@@ -637,8 +674,31 @@ async function handleHistoryAction(event) {
   }
 }
 
+async function pasteFromClipboard() {
+  const input = $('input');
+  error('');
+  let text = '';
+  try {
+    if (!navigator.clipboard?.readText) throw Error('unsupported');
+    text = String((await navigator.clipboard.readText()) || '').trim();
+  } catch {
+    input.focus();
+    setStatus('无法读取剪贴板，已聚焦输入框，请按 Ctrl+V 粘贴');
+    return;
+  }
+  if (!text) {
+    input.focus();
+    setStatus('剪贴板为空，先复制链接再试');
+    return;
+  }
+  input.value = text;
+  input.focus();
+  setStatus('已粘贴剪贴板内容');
+}
+
 $('detect').onclick = detect;
 $('parse').onclick = () => startVideo($('input').value.trim(), false);
+$('paste').onclick = pasteFromClipboard;
 $('choose').onclick = chooseFolder;
 $('my-favorites').onclick = loadMyFavorites;
 $('watch-later').onclick = () => startVideo('https://www.bilibili.com/list/watchlater', false);

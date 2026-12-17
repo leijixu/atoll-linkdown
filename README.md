@@ -1,6 +1,6 @@
 # Atoll Linkdown
 
-第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.4.3` npm 包，不是 Atoll 官方插件。
+第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.4.4` npm 包，不是 Atoll 官方插件。
 
 ## 上游与归属
 
@@ -33,11 +33,12 @@
 - `0.4.1`：队列暂停/继续与断点续传；新增 B 站「我的收藏夹」「稍后再看」入口；设置页新增保存弹幕（ASS），并修复封面/字幕实际不落盘的问题。发布 tarball `36,907,956 B`，SHA-256 `f8d6c5b8fe62e1efc16bbd5ac7c4ec03e85dbaf71adfebfc7b09675df2fd5db6`。
 - `0.4.2`：下载记录管理（筛选、打开文件、复制链接、删除/清空且不删除文件）；B 站弹幕烧录（保留原视频，需 ffmpeg）；显式 YouTube 播放列表入口与选集复用。发布 tarball `36,907,710 B`，SHA-256 `fc2cd21d629befbd30207e87f8a4e27e1904f6f6bf3e88c890288c7061efad76`。
 - `0.4.3`：修复解析失败错误信息透传（不再只显示「视频核心退出 1」，改为输出真实原因）；新增 YouTube 频道入口（`@handle`、`/channel/UC...`、`/c/...`），频道根地址自动落到 `/videos`，并支持 Videos/Shorts/Streams/Playlists 来源切换。发布 tarball `36,913,596 B`，SHA-256 `c722aee02daf084df943a2051d025c57d4e5461cb728b327113967415049a0fa`。
+- `0.4.4`：输入区改版——主操作 / 下载目录 / 快捷入口三段式，按钮不再堆叠换行；新增「粘贴」按钮（从剪贴板一键填入，读不到时聚焦提示 Ctrl+V）；统一空输入 / 加载中 / 失败的状态提示，任务运行期间禁用重复提交。
 - npm 候选包不包含 ffmpeg，只用于验证分发和安装链路。需要音视频合并、剪辑或转码的视频下载仍依赖后续的首装 runtime；方案见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
 隔离宿主验收使用 [`docs/testing/atoll-thirdparty-npm.md`](docs/testing/atoll-thirdparty-npm.md)，不要对真实 `.atoll` home 手工改配置。第三方插件没有官方 catalog 的自动更新保证。
 
-验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)、[`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)、[`docs/releases/0.2.8.md`](docs/releases/0.2.8.md)、[`docs/releases/0.2.9.md`](docs/releases/0.2.9.md)、[`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)、[`docs/releases/0.4.0.md`](docs/releases/0.4.0.md)、[`docs/releases/0.4.1.md`](docs/releases/0.4.1.md)、[`docs/releases/0.4.2.md`](docs/releases/0.4.2.md) 和 [`docs/releases/0.4.3.md`](docs/releases/0.4.3.md)。
+验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)、[`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)、[`docs/releases/0.2.8.md`](docs/releases/0.2.8.md)、[`docs/releases/0.2.9.md`](docs/releases/0.2.9.md)、[`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)、[`docs/releases/0.4.0.md`](docs/releases/0.4.0.md)、[`docs/releases/0.4.1.md`](docs/releases/0.4.1.md)、[`docs/releases/0.4.2.md`](docs/releases/0.4.2.md)、[`docs/releases/0.4.3.md`](docs/releases/0.4.3.md) 和 [`docs/releases/0.4.4.md`](docs/releases/0.4.4.md)。
 
 ffmpeg runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 查询、`linkdown.runtimeInstall` 后台安装任务和 `link-core --ffmpeg-dir` 已经实现。插件页会显示 runtime 状态、体积、下载进度和错误重试；不会在解析、Mega 或启动时自动下载。公共 runtime 资产和完整对应源码已在 `v0.2.1` 发布并完成公网下载验收。当前实现与测试入口见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 

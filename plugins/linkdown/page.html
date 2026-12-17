@@ -37,23 +37,36 @@
         <button id="runtime-install" class="primary hidden">下载组件</button>
       </section>
 
-      <section class="card">
+      <section class="card input-card">
         <label class="label" for="input">链接或分享文案</label>
-        <textarea id="input" rows="4" placeholder="粘贴视频、B站/YouTube 列表或网盘分享链接"></textarea>
-        <p class="muted list-hint">支持 B站合集/分P、收藏夹/UP主主页/系列/我的收藏夹/稍后再看，以及 YouTube 频道（Videos/Shorts/Streams/Playlists）和播放列表。</p>
-        <div class="row">
-          <button id="detect" class="primary">识别链接</button>
-          <button id="parse">解析视频</button>
-          <button id="choose">选择下载目录</button>
-          <span id="download-dir" class="path"></span>
+        <textarea id="input" rows="3" placeholder="粘贴视频、B站/YouTube 列表或网盘分享链接"></textarea>
+        <p class="muted list-hint">支持 B站合集/分P、收藏夹/UP主/我的收藏夹/稍后再看，以及 YouTube 频道与播放列表。</p>
+
+        <div class="action-bar">
+          <div class="action-main">
+            <button id="detect" class="primary">识别链接</button>
+            <button id="parse">解析视频</button>
+            <button id="paste" title="从剪贴板粘贴">粘贴</button>
+          </div>
+          <div class="dir-wrap">
+            <button id="choose" class="dir-btn">选择目录</button>
+            <span id="download-dir" class="path"></span>
+          </div>
         </div>
-        <div class="row list-shortcuts">
-          <span class="muted">列表快捷入口：</span>
-          <button id="my-favorites">我的收藏夹</button>
-          <button id="watch-later">稍后再看</button>
-          <button id="youtube-channel">YouTube 频道</button>
-          <button id="youtube-playlist">YouTube 播放列表</button>
+
+        <div class="shortcuts">
+          <span class="shortcuts-label">快捷入口</span>
+          <div class="chip-group">
+            <button class="chip" id="my-favorites">我的收藏夹</button>
+            <button class="chip" id="watch-later">稍后再看</button>
+          </div>
+          <span class="vsep" aria-hidden="true"></span>
+          <div class="chip-group">
+            <button class="chip" id="youtube-channel"><i class="dot yt"></i>YouTube 频道</button>
+            <button class="chip" id="youtube-playlist"><i class="dot yt"></i>YouTube 播放列表</button>
+          </div>
         </div>
+        <p id="status" class="status" role="status"></p>
         <p id="error" class="error" role="alert"></p>
       </section>
 

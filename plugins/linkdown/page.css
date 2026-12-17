@@ -28,6 +28,8 @@ button:disabled { opacity: .5; cursor: default; }
 .bili-head .muted { margin: 2px 0 0; }
 .path { margin-top: 8px; color: var(--dock-muted, #a1a1a6); font-size: 12px; word-break: break-all; }
 .error { min-height: 1.4em; margin: 8px 0 0; color: #c2413a; font-size: 12px; }
+.status { margin: 8px 0 0; color: var(--dock-muted, #a1a1a6); font-size: 12px; }
+.status:empty { display: none; }
 .hidden { display: none !important; }
 .entries, .options { display: grid; gap: 6px; }
 .entry, .option { display: flex; align-items: center; gap: 8px; margin: 0; padding: 7px 8px; border-radius: 8px; background: color-mix(in srgb, var(--dock-text, #f5f5f7) 6%, transparent); }
@@ -44,6 +46,42 @@ button:disabled { opacity: .5; cursor: default; }
 .list-shortcuts { margin-top: 4px; }
 .list-shortcuts .muted { margin: 0; }
 .list-hint { margin: 2px 0 0; }
+
+/* 输入区：主操作 / 下载目录 / 快捷入口 三段式，避免按钮堆叠换行 */
+.input-card .list-hint { margin: 6px 0 0; }
+.action-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.action-bar button { margin: 0; }
+.action-main { display: flex; align-items: center; gap: 8px; }
+.dir-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; max-width: 100%; }
+.dir-wrap .dir-btn { flex: none; }
+.dir-wrap .path { margin: 0; min-width: 0; max-width: 44ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed color-mix(in srgb, var(--dock-text, #f5f5f7) 14%, transparent);
+}
+.shortcuts-label { color: var(--dock-muted, #a1a1a6); font-size: 12px; margin-right: 2px; }
+.chip-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.shortcuts .chip { margin: 0; padding: 5px 12px; font-size: 12.5px; line-height: 1.2; }
+.chip .dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--dock-accent, #2d6cdf);
+}
+.chip .dot.yt { background: #ff4d4f; }
+.vsep { width: 1px; align-self: stretch; min-height: 18px; margin: 0 2px; background: color-mix(in srgb, var(--dock-text, #f5f5f7) 14%, transparent); }
+@media (max-width: 520px) {
+  .dir-wrap { margin-left: 0; width: 100%; justify-content: flex-start; }
+  .dir-wrap .path { max-width: 100%; }
+}
 .queue-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .queue-head h2 { margin: 0; }
 .queue-head button { margin: 0; }
