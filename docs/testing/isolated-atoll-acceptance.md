@@ -5,7 +5,7 @@
 ## 前提
 
 - **必须先关闭主 Atoll**：Atoll 3.0.1 的任务栏/岛只能有一个 owner；主实例运行时第二个实例不会起独立 UI（实测会自行退出，`/health` 也不在指定端口）。
-- 隔离 home 已存在（例如 `G:\codex\atoll-linkdown-npm-home`，含 `host/config/installed-plugins.json`）。
+- 隔离 home 已存在（例如 `G:\atoll-linkdown\.work\accept-home`，含 `host/config/installed-plugins.json`）。
 - 需要 `ATOLL_DEBUG=1`（脚本已设置）与 WebView2 远程调试端口。
 
 ## 步骤
@@ -13,14 +13,14 @@
 ```powershell
 # 1) 装候选包进隔离 home（按宿主 plugin_install::verify 规则校验每个文件 sha256）
 node tools\accept-isolated-atoll\install-into-home.mjs `
-  G:\codex\atoll-linkdown-npm-home `
-  G:\codex\atoll-linkdown-npm-candidate-v0.4.4\package `
-  0.4.4 `
-  e58f386d3613b1690b9ac8ce935f80ebd4c61289a7de8cdce392a119f23468ef
+  G:\atoll-linkdown\.work\accept-home `
+  G:\atoll-linkdown\.work\candidates\v0.4.7\package `
+  0.4.7 `
+  31c70ded11b668b05987aa69e46de40e9f5a0ccfe134895bd3eafecda1679e4d
 
 # 2) 启动隔离 Atoll、截图、退出（主 Atoll 必须已关闭，否则会以退出码 3 拒绝）
 node tools\accept-isolated-atoll\run-acceptance.mjs `
-  G:\codex\atoll-linkdown-npm-home 47315 9334 G:\codex\atoll-accept\out
+  G:\atoll-linkdown\.work\accept-home 47315 9334 G:\atoll-linkdown\.work\accept-out
 ```
 
 产物：`out/health.json`、`out/targets.json`、`out/page-N.png`。

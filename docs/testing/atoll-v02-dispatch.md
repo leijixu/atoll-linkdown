@@ -67,7 +67,7 @@
 
 ## 5. 隔离 home 的 Atoll 实机验收
 
-环境：`ATOLL_HOME=G:\codex\atoll-linkdown-verify-home`、`ATOLL_APP_HOME=G:\codex\atoll-linkdown-verify-app`、
+环境：`ATOLL_HOME=G:\atoll-linkdown\.work\verify-home`、`ATOLL_APP_HOME=G:\atoll-linkdown\.work\verify-app`、
 `ATOLL_PORT=47231`、`ATOLL_DEBUG=1`；真实 `C:\Users\李嘉轩\.atoll` 全程未参与。
 
 已验证：

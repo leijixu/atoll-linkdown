@@ -8,8 +8,8 @@
 
 ```powershell
 pwsh -File plugins\linkdown\tools\build-pan-engine.ps1 `
-  -UpstreamRoot G:\codex\linkdown-phase0\upstream `
-  -GoRoot G:\codex\linkdown-phase0\toolchain\go1.27.5\golang.org\toolchain@v0.0.1-go1.27.5.windows-amd64
+  -UpstreamRoot G:\atoll-linkdown\.work\linkdown-phase0\upstream `
+  -GoRoot G:\atoll-linkdown\.work\linkdown-phase0\toolchain\go1.27.5\golang.org\toolchain@v0.0.1-go1.27.5.windows-amd64
 ```
 
 输出：`service/pan-engine.exe`。
@@ -20,7 +20,7 @@ pwsh -File plugins\linkdown\tools\build-pan-engine.ps1 `
 
 ```powershell
 pwsh -File plugins\linkdown\tools\build-link-core.ps1 `
-  -UpstreamRoot G:\codex\linkdown-phase0\upstream `
+  -UpstreamRoot G:\atoll-linkdown\.work\linkdown-phase0\upstream `
   -Python G:\python\python.exe
 ```
 
@@ -55,7 +55,7 @@ pwsh -File plugins\linkdown\tools\build-ffmpeg.ps1 -Zip <ffmpeg-master-latest-wi
 node tools\build-ffmpeg-runtime.mjs `
   --input <ffmpeg构建目录\bin> `
   --license <ffmpeg构建目录\LICENSE.txt> `
-  --out G:\codex\atoll-linkdown-ffmpeg-runtime-0.2.1 `
+  --out G:\atoll-linkdown\.work\ffmpeg-runtime `
   --version N-129784-gdbae3e20a8-20261210 `
   --url https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/<资产名>.tar.gz
 ```
@@ -72,7 +72,7 @@ Atoll 第三方 npm 通道直接解包 tarball 根部的 `package/` 内容，不
 
 ```powershell
 node tools\build-npm-candidate.mjs `
-  --out G:\codex\atoll-linkdown-npm-candidate-v0.2.0 `
+  --out G:\atoll-linkdown\.work\candidates\v0.2.0 `
   --linkdown plugins\linkdown\service `
   --version 0.2.0
 ```
@@ -83,10 +83,10 @@ node tools\build-npm-candidate.mjs `
 
 ```powershell
 node tools\build-release.mjs `
-  --out G:\codex\atoll-linkdown-release `
+  --out G:\atoll-linkdown\.work\release `
   --linkdown plugins\linkdown\service `
   --version 0.1.0
-node tools\verify-release.mjs --dist G:\codex\atoll-linkdown-release\dist
+node tools\verify-release.mjs --dist G:\atoll-linkdown\.work\release\dist
 ```
 
 ## 许可证

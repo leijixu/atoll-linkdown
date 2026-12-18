@@ -73,9 +73,9 @@ package/
 ## 构建与校验
 
 ```powershell
-node tools\build-npm-candidate.mjs --out G:\codex\atoll-linkdown-npm-candidate-v0.2.3-verify `
-  --linkdown G:\codex\atoll-linkdown-service-0.2.1-dev3 --version 0.2.3
-node tools\verify-release.mjs --npm-dist G:\codex\atoll-linkdown-npm-candidate-v0.2.3-verify\dist
+node tools\build-npm-candidate.mjs --out G:\atoll-linkdown\.work\candidates\v0.2.3-verify `
+  --linkdown G:\atoll-linkdown\.work\service-0.2.1-dev3 --version 0.2.3
+node tools\verify-release.mjs --npm-dist G:\atoll-linkdown\.work\candidates\v0.2.3-verify\dist
 ```
 
 构建器也支持 `--package-name @scope/atoll-plugin-<名字>`，但本阶段最终采用无 scope 名；

@@ -7,8 +7,8 @@ SHA-256：`1cd4686cd3962f226f93bcd7fcae72d0e24a6b3cb4030f05f5ce4347a5fbbe9c`
 
 ## 隔离环境
 
-- `ATOLL_HOME=G:\codex\atoll-linkdown-npm-home`
-- `ATOLL_APP_HOME=G:\codex\atoll-linkdown-npm-app`
+- `ATOLL_HOME=G:\atoll-linkdown\.work\accept-home`
+- `ATOLL_APP_HOME=G:\atoll-linkdown\.work\accept-app`
 - `ATOLL_PORT=47214`
 - `ATOLL_PLUGIN_NPM_REGISTRY` 与 `ATOLL_PLUGIN_NPM_MIRROR` 指向临时 HTTPS 测试源
 - `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 --remote-allow-origins=*`
@@ -68,4 +68,4 @@ Atoll 只接受 HTTPS tarball。为了不改动系统证书、DNS 或公共 npm�
 
 ## 清理
 
-验收结束后应停止隔离 Atoll、临时隧道和本机 registry。测试 home、候选 tarball 和截图类证据保留在 `G:\codex` 下供复查。
+验收结束后应停止隔离 Atoll、临时隧道和本机 registry。测试 home、候选 tarball 和截图类证据保留在 `G:\atoll-linkdown\.work` 下供复查。
