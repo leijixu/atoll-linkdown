@@ -1,7 +1,9 @@
 const state = {
   detect: null,
   share: null,
+  shareSelected: new Set(),
   video: null,
+  videoQualityIndex: 0,
   expand: null,
   expandKey: '',
   collectionReturn: null,
@@ -19,6 +21,10 @@ const state = {
   runtime: null,
   bili: {account: null, loggedIn: false, checked: false},
   busy: false,
+  actionError: '',
+  collectionBusy: false,
+  shareBusy: false,
+  queueBusy: false,
   batchQualityInit: false,
   queueConcurrencyInit: false,
 };
@@ -37,9 +43,13 @@ const bytes = value => {
   if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`;
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
 };
-const percent = task => task?.result?.download?.total
-  ? `${Math.min(100, Math.round((task.result.download.downloaded / task.result.download.total) * 100))}%`
-  : '';
+const percent = task => {
+  const total = Number(task?.progress?.total) || Number(task?.result?.download?.total) || 0;
+  const downloaded = Number(task?.progress?.downloaded) || Number(task?.result?.download?.downloaded) || 0;
+  if (total > 0) return `${Math.min(100, Math.round((downloaded / total) * 100))}%`;
+  const live = Number(task?.progress?.progress);
+  return Number.isFinite(live) && live > 0 ? `${Math.min(100, Math.round(live * 100))}%` : '';
+};
 const runtimeLabels = {
   missing: '未安装',
   invalid: '需要修复',
@@ -65,7 +75,8 @@ const errorTagHtml = task => {
 };
 
 function error(message) {
-  $('error').textContent = message || '';
+  state.actionError = message || '';
+  $('error').textContent = state.actionError || state.settings?.error || state.dialog?.error || '';
 }
 
 function setStatus(message) {
@@ -257,7 +268,7 @@ async function call(method, params = {}) {
 }
 
 function render() {
-  $('state').textContent = state.task?.state === 'running' ? '运行中' : '就绪';
+  $('state').textContent = ['starting', 'running'].includes(state.task?.state) ? '运行中' : '就绪';
   $('download-dir').textContent = state.settings?.downloadDir || '';
   $('detect-card').classList.toggle('hidden', !state.detect);
   $('share-card').classList.toggle('hidden', !state.share);
@@ -266,7 +277,7 @@ function render() {
   const parseDoneInCollection = state.expand && state.task?.kind === 'video-parse' && state.task?.state === 'done';
   $('task-card').classList.toggle('hidden', !state.task || taskInQueue || parseDoneInCollection);
   $('pan-card').classList.toggle('hidden', !state.panTasks.length);
-  $('error').textContent = state.settings?.error || state.dialog?.error || '';
+  $('error').textContent = state.actionError || state.settings?.error || state.dialog?.error || '';
   setActionsBusy(!!state.task && (state.task.state === 'starting' || state.task.state === 'running'));
   renderRuntime();
   renderCollection();
@@ -288,7 +299,7 @@ function render() {
   if (state.share) {
     $('share-title').textContent = state.share.title || '';
     $('share-entries').innerHTML = (state.share.entries || []).map((entry, index) =>
-      `<label class="entry"><input type="checkbox" data-entry="${index}" ${entry.isDir ? 'disabled' : ''}><span>${esc(entry.path || entry.name)}</span><small>${entry.isDir ? '文件夹（首版不展开）' : bytes(entry.size)}</small></label>`,
+      `<label class="entry"><input type="checkbox" data-entry="${index}" ${state.shareSelected.has(index) ? 'checked' : ''} ${entry.isDir ? 'disabled' : ''}><span>${esc(entry.path || entry.name)}</span><small>${entry.isDir ? '文件夹（首版不展开）' : bytes(entry.size)}</small></label>`,
     ).join('') || '<p class="muted">分享里没有文件。</p>';
   }
 
@@ -307,7 +318,8 @@ function render() {
     }
     $('video-options').innerHTML = (state.video.result.options || []).map((option, index) => {
       const need = option.needsFfmpeg === true || needs[index] === true;
-      return `<label class="option"><input type="radio" name="quality" value="${index}" data-needs="${need ? 1 : 0}" ${index === 0 ? 'checked' : ''}><span>${esc(option.label)}</span><small>${bytes(option.size)}</small>${need && !runtimeReady ? '<em class="hint">首次需下载合并组件</em>' : ''}</label>`;
+      const checked = index === (Number.isInteger(state.videoQualityIndex) ? state.videoQualityIndex : 0) ? 'checked' : '';
+      return `<label class="option"><input type="radio" name="quality" value="${index}" data-needs="${need ? 1 : 0}" ${checked}><span>${esc(option.label)}</span>${need && !runtimeReady ? '<em class="hint">首次需下载合并组件</em>' : ''}<small>${bytes(option.size)}</small></label>`;
     }).join('');
   }
 
@@ -328,7 +340,7 @@ function render() {
       <div class="task-line"><span>${esc(task.result?.download?.filepath || task.url)}</span><small>${percent(task)}</small></div>
       ${task.error ? `<p class="error">${errorTagHtml(task)}${esc(task.error)}</p>` : ''}
       ${task.ffmpeg?.fallback ? `<p class="error">${esc(task.ffmpeg.note)}</p>` : ''}
-      ${task.state === 'running' ? '<button id="cancel-task">取消</button>' : ''}
+      ${['running', 'starting'].includes(task.state) && task.id ? '<button id="cancel-task">取消</button>' : ''}
       ${task.state === 'error' ? '<button id="retry-task">重试</button>' : ''}
       ${task.logs?.length ? `<pre>${esc(task.logs.join('\n'))}</pre>` : ''}
     `;
@@ -370,6 +382,7 @@ async function refresh() {
     // 用已完成的子列表解析结果把视图重新拉回子列表（后台 Mega/ffmpeg/设置变更都可能触发刷新）。
     if (!state.expandPinned) {
       if (state.task.result?.options) {
+        if (state.video?.result !== state.task.result) state.videoQualityIndex = 0;
         state.video = {url: state.task.url, result: state.task.result};
         if (state.task.result.collection) {
           setExpand(state.task.url, state.task.result.collection);
@@ -424,7 +437,7 @@ function poll() {
     } catch (reason) {
       error(reason.message);
     }
-    if (state.task?.state === 'running' || state.dialog?.pending || state.runtime?.installation?.state === 'running'
+    if (['starting', 'running'].includes(state.task?.state) || state.dialog?.pending || state.runtime?.installation?.state === 'running'
       || state.videoQueue.some(task => ['queued', 'starting', 'running'].includes(task.state))
       || state.panTasks.some(row => ['queued', 'running'].includes(row.status))) poll();
   }, 1000);
@@ -460,6 +473,7 @@ async function openShare(index) {
   error('');
   try {
     state.share = await call('linkdown.openShare', {link, pwd: link.pwd || ''});
+    state.shareSelected = new Set();
     render();
   } catch (reason) {
     error(reason.message);
@@ -476,6 +490,9 @@ async function startVideo(url, download = false, optionIndex = null, needsFfmpeg
     return;
   }
   setStatus(download ? '提交下载…' : '解析中…');
+  const pendingTask = {id: null, kind: download ? 'video-download' : 'video-parse', state: 'starting', url, download, optionIndex, logs: [], result: null, ffmpeg: null};
+  state.task = pendingTask;
+  render();
   try {
     const row = await call('linkdown.startVideo', {url, download, optionIndex, needsFfmpeg: needsFfmpeg === true});
     if (!download) {
@@ -498,17 +515,21 @@ async function startVideo(url, download = false, optionIndex = null, needsFfmpeg
     render();
     poll();
   } catch (reason) {
+    if (state.task === pendingTask) state.task = null;
     setStatus('');
     error(reason.message);
+    render();
   }
 }
 
 async function downloadShare() {
-  if (!state.share) return;
-  const entries = [...document.querySelectorAll('[data-entry]:checked')]
-    .map(input => state.share.entries[Number(input.dataset.entry)])
-    .filter(Boolean);
+  if (!state.share || state.shareBusy) return;
+  const entries = [...state.shareSelected]
+    .map(index => (state.share.entries || [])[index])
+    .filter(entry => entry && !entry.isDir);
   if (!entries.length) return error('请选择至少一个文件');
+  state.shareBusy = true;
+  $('share-download').disabled = true;
   try {
     await call('linkdown.addShareTasks', {
       sessionId: state.share.sessionId,
@@ -516,10 +537,14 @@ async function downloadShare() {
       saveDir: state.settings?.downloadDir || '',
     });
     state.panTasks = await call('linkdown.tasks');
+    state.shareSelected = new Set();
     render();
     poll();
   } catch (reason) {
     error(reason.message);
+  } finally {
+    state.shareBusy = false;
+    $('share-download').disabled = false;
   }
 }
 
@@ -571,13 +596,15 @@ function retryTask() {
 
 async function downloadCollection() {
   const expand = state.expand?.result;
-  if (!expand) return;
+  if (!expand || state.collectionBusy) return;
   const entries = (expand.entries || []).filter((_, index) => state.collectionSelected.has(index));
   if (!entries.length) return error('请至少选择一集');
   const quality = $('batch-quality').value;
   const preferKind = quality === 'audio' ? 'audio' : 'video';
   const preferRes = preferKind === 'audio' || quality === 'best' ? 0 : Number(quality);
   error('');
+  state.collectionBusy = true;
+  $('collection-download').disabled = true;
   try {
     const result = await call('linkdown.enqueueVideos', {
       items: entries.map(entry => ({url: entry.url, title: entry.title || ''})),
@@ -591,6 +618,9 @@ async function downloadCollection() {
     poll();
   } catch (reason) {
     error(reason.message);
+  } finally {
+    state.collectionBusy = false;
+    $('collection-download').disabled = false;
   }
 }
 
@@ -771,6 +801,17 @@ const openSettings = async () => {
 $('open-settings').onclick = openSettings;
 $('runtime-install').onclick = installRuntime;
 $('share-download').onclick = downloadShare;
+$('share-entries').onchange = event => {
+  const box = event.target.closest?.('input[data-entry]');
+  if (!box) return;
+  const index = Number(box.dataset.entry);
+  if (box.checked) state.shareSelected.add(index);
+  else state.shareSelected.delete(index);
+};
+$('video-options').onchange = event => {
+  const radio = event.target.closest?.('input[name="quality"]');
+  if (radio) state.videoQualityIndex = Number(radio.value);
+};
 $('collection-all').onclick = () => {
   const entries = state.expand?.result?.entries || [];
   state.collectionSelected = new Set(entries.map((_, index) => index));
@@ -806,11 +847,14 @@ $('collection-back').onclick = () => {
   render();
 };
 $('collection-source').onchange = async event => {
-  if (!state.expand?.url) return;
+  if (!state.expand?.url || state.collectionBusy) return;
   const key = event.target.value;
   state.collectionReturn = null;
   state.expandPinned = false;
   error('');
+  state.collectionBusy = true;
+  $('collection-source').disabled = true;
+  $('collection-download').disabled = true;
   $('collection-status').textContent = '正在读取列表…';
   try {
     const row = await call('linkdown.switchCollection', {url: state.expand.url, key});
@@ -828,6 +872,11 @@ $('collection-source').onchange = async event => {
     poll();
   } catch (reason) {
     error(reason.message);
+  } finally {
+    state.collectionBusy = false;
+    if ($('collection-source')) $('collection-source').disabled = false;
+    if ($('collection-download')) $('collection-download').disabled = false;
+    renderCollection();
   }
 };
 $('collection-download').onclick = downloadCollection;
@@ -877,12 +926,12 @@ $('queue-cancel-queued').onclick = cancelQueued;
 $('queue-concurrency').onchange = () => {
   const value = Number($('queue-concurrency').value);
   state.settings = {...(state.settings || {}), queueConcurrency: value};
-  call('linkdown.saveSettings', {queueConcurrency: value}).catch(() => {});
+  call('linkdown.saveSettings', {queueConcurrency: value}).catch(reason => error('并发设置保存失败：' + (reason?.message || reason)));
 };
 $('batch-quality').onchange = () => {
   const value = $('batch-quality').value;
   state.settings = {...(state.settings || {}), batchQuality: value};
-  call('linkdown.saveSettings', {batchQuality: value}).catch(() => {});
+  call('linkdown.saveSettings', {batchQuality: value}).catch(reason => error('清晰度偏好保存失败：' + (reason?.message || reason)));
 };
 
 function applyQueueView(view) {
@@ -894,32 +943,42 @@ function applyQueueView(view) {
 }
 
 async function retryFailedQueue() {
+  if (state.queueBusy) return;
   const failed = (state.videoQueue || []).filter(task => ['error', 'cancelled'].includes(task.state));
   if (!failed.length) return error('没有失败或取消的任务');
   error('');
+  state.queueBusy = true;
   try {
-    let view = null;
-    for (const task of failed) view = await call('linkdown.retryVideo', {id: task.id});
-    if (view) applyQueueView(view);
+    for (const task of failed) {
+      const view = await call('linkdown.retryVideo', {id: task.id});
+      if (view) applyQueueView(view);
+    }
   } catch (reason) {
     error(reason.message);
+  } finally {
+    state.queueBusy = false;
+    await refresh().catch(() => {});
   }
 }
 
 async function cancelQueued() {
+  if (state.queueBusy) return;
   const queued = (state.videoQueue || []).filter(task => task.state === 'queued');
   if (!queued.length) return error('没有排队中的任务');
   error('');
+  state.queueBusy = true;
   try {
-    let view = null;
     for (const task of queued) {
       const current = (state.videoQueue || []).find(row => row.id === task.id);
       if (!current || current.state !== 'queued') continue;
-      view = await call('linkdown.cancel', {id: task.id});
+      const view = await call('linkdown.cancel', {id: task.id});
+      if (view) applyQueueView(view);
     }
-    if (view) applyQueueView(view);
   } catch (reason) {
     error(reason.message);
+  } finally {
+    state.queueBusy = false;
+    await refresh().catch(() => {});
   }
 }
 

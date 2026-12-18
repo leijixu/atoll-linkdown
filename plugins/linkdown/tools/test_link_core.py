@@ -98,6 +98,8 @@ class ProxyTests(unittest.TestCase):
             LINK_CORE.normalize_proxy("ftp://127.0.0.1")
         with self.assertRaisesRegex(ValueError, "代理地址无效"):
             LINK_CORE.normalize_proxy("http://127.0.0.1/\x00foo")
+        with self.assertRaisesRegex(ValueError, "代理地址无效"):
+            LINK_CORE.normalize_proxy("http://")
 
 
 class DownloadOptionTests(unittest.TestCase):
@@ -137,6 +139,10 @@ class DownloadOptionTests(unittest.TestCase):
         option = LINK_CORE.choose_download_option(self.options, prefer_kind="audio")
         self.assertEqual(option.kind, "audio")
         self.assertEqual(option.convert, "")
+
+    def test_empty_options_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "没有可下载的清晰度"):
+            LINK_CORE.choose_download_option([])
 
 
 class ErrorPayloadTests(unittest.TestCase):

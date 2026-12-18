@@ -926,6 +926,67 @@ test('全局暂停暂停所有进行中的下载，继续后重新启动', async
   }
 });
 
+test('下载目录不可写时任务报错但不卡死队列', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-baddir-'));
+  const badDir = path.join(data, 'not-a-dir');
+  const spawns = [];
+  try {
+    fs.writeFileSync(badDir, 'x');
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: badDir,
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.startVideo({url: 'https://example.com/a.mp4', download: true, optionIndex: 0});
+    await waitFor(() => service.view().task?.state === 'error', '不可写目录应让任务报错');
+    await service.updateSettings({downloadDir: path.join(data, 'downloads')});
+    service.enqueueVideos({items: [{url: 'https://example.com/b.mp4', title: 'B'}], preferKind: 'video', preferRes: 720});
+    await waitFor(() => spawns.length === 1, '修复目录后应能继续调度（runningTasks 未泄漏）');
+    finishChild(spawns[0].child, {ok: true, options: [], download: {ok: true}});
+    await waitFor(() => service.view().videoQueue.every(task => task.state === 'done'), '后续任务未完成');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('全局暂停不影响单条交互下载任务', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-pause-single-'));
+  const spawns = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      runtimeInstaller: {status: async () => ({state: 'ready', path: 'C:\\runtime\\ffmpeg'})},
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    await service.startVideo({url: 'https://example.com/standalone.mp4', download: true, optionIndex: 0});
+    await waitFor(() => spawns.length === 1, '单条任务未启动');
+    await service.updateSettings({queueConcurrency: 2});
+    service.enqueueVideos({items: [{url: 'https://example.com/queued.mp4', title: 'Q'}], preferKind: 'video', preferRes: 720});
+    await waitFor(() => spawns.length === 2, '队列任务未启动');
+    const paused = service.pauseQueue();
+    assert.equal(paused.queuePaused, true);
+    assert.equal(service.view().task?.state, 'running', '单条交互任务不应被全局暂停冻结');
+    assert.equal(paused.videoQueue.filter(task => task.state === 'paused').length, 1);
+    finishChild(spawns[0].child, {ok: true, options: [], download: {ok: true}});
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
 test('link-core 同时带 error 与 message 时优先用 error 字段', async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-error-field-'));
   const child = makeChild();

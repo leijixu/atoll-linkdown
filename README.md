@@ -67,9 +67,9 @@ node tools\verify-release.mjs --dist G:\codex\atoll-linkdown-release\dist
 
 # 3. 无 ffmpeg 的 npm 候选包
 node tools\build-npm-candidate.mjs `
-  --out G:\codex\atoll-linkdown-npm-candidate-v0.4.2 `
+  --out G:\codex\atoll-linkdown-npm-candidate-v0.4.6 `
   --linkdown plugins\linkdown\service `
-  --version 0.4.2
+  --version 0.4.6
 ```
 
 完整包内包含 `linkdown.atoll-plugin`、`stable.json` 和 `SHA256SUMS.txt`。npm 候选包是 Atoll 第三方通道要求的 `package/plugin.json` 结构，并在打包后自动校验清单、摘要和“无 ffmpeg”约束。sidecar 二进制不进入 git。

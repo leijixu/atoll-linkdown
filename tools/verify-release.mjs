@@ -123,9 +123,11 @@ export function verifyArchive(bytes, {requireFfmpeg = true} = {}) {
 export async function verifyNpmCandidate({dist}) {
   const {readTarGz} = await import('./build-npm-candidate.mjs');
   const sums = fs.readFileSync(path.join(dist, 'SHA256SUMS.txt'), 'utf8').trim();
-  const match = /^([a-f0-9]{64})  ([^\s]+\.tgz)$/.exec(sums);
+  const match = /^([a-f0-9]{64})  ([A-Za-z0-9._-]+\.tgz)$/.exec(sums);
   check(match, 'npm 候选包摘要列表格式无效');
-  const tarball = fs.readFileSync(path.join(dist, match[2]));
+  const tarballPath = path.resolve(dist, match[2]);
+  check(path.dirname(tarballPath) === path.resolve(dist), 'npm 候选包文件名不能包含路径');
+  const tarball = fs.readFileSync(tarballPath);
   check(hash(tarball) === match[1], 'npm 候选包摘要与文件不一致');
   check(tarball.length < 100 * 1024 * 1024, 'npm 候选包超过 100MB 上限');
   const files = readTarGz(tarball);
@@ -137,12 +139,24 @@ export async function verifyNpmCandidate({dist}) {
   check(![...files.keys()].some(name => name.startsWith('bin/')), '第三方 npm 包不应包含 bin/install.mjs');
   const manifest = JSON.parse(files.get('plugin.json').toString('utf8'));
   check(manifest.id === 'leijixu.linkdown' && manifest.version === npm.version, 'plugin.json 身份或版本与 package.json 不一致');
+  check(manifest.schema === 1 && manifest.hostApi === 1, 'plugin.json 清单格式无效');
+  check(manifest.storage?.directory === '.plugin.leijixu.linkdown', 'plugin.json 数据目录无效');
+  check(/^\d+\.\d+\.\d+$/.test(npm.version), 'npm 包版本不是 x.y.z');
   check(files.size === Object.keys(manifest.files || {}).length + 1, 'npm 包文件数与 plugin.json.files 不一致');
   for (const [name, digest] of Object.entries(manifest.files || {})) {
     check(files.has(name), `plugin.json.files 声明的文件缺失：${name}`);
     check(hash(files.get(name)) === digest, `plugin.json.files 哈希不匹配：${name}`);
   }
   check(![...files.keys()].some(name => name.startsWith('service/ffmpeg/')), 'npm 候选包不应包含 service/ffmpeg/');
+  const required = [
+    'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'bridge.js', 'plugin.json', 'package.json',
+    'service/link-core.exe', 'service/pan-engine.exe', 'shared/dock.css',
+    'plugins/linkdown/sdk.mjs', 'plugins/linkdown/backend.mjs', 'plugins/linkdown/page.html',
+    'plugins/linkdown/page.js', 'plugins/linkdown/page.css', 'plugins/linkdown/settings.js',
+    'plugins/linkdown/service.mjs', 'plugins/linkdown/ffmpeg-runtime.mjs', 'plugins/linkdown/ffmpeg-runtime.json',
+    'licenses/linkdown-gpl.txt', 'licenses/ffmpeg-gpl.txt', 'licenses/atoll-sdk.txt', 'licenses/yt-dlp.txt',
+  ];
+  for (const name of required) check(files.has(name), `npm 包缺少必需文件：${name}`);
   const fileStem = npm.name.replace(/^@/, '').replace(/\//g, '-');
   check(match[2] === `${fileStem}-${manifest.version}.tgz`, 'npm 包文件名/版本与插件版本不一致');
   return {

@@ -19,7 +19,7 @@ h2 { margin: 0 0 8px; font-size: 15px; }
 .label { display: block; margin-bottom: 6px; font-size: 12px; color: var(--dock-muted, #a1a1a6); }
 textarea { width: 100%; resize: vertical; padding: 9px 10px; border: 1px solid var(--dock-line, #3a3a3c); border-radius: 9px; background: var(--dock-bg, #000); color: var(--dock-text, #f5f5f7); font: inherit; }
 button { margin: 8px 8px 0 0; padding: 7px 12px; border: 1px solid var(--dock-line, #3a3a3c); border-radius: 999px; background: var(--dock-control, #2c2c2e); color: var(--dock-text, #f5f5f7); font: inherit; cursor: pointer; }
-button.primary { background: var(--dock-accent, #2d6cdf); border-color: var(--dock-accent, #2d6cdf); color: #fff; }
+button.primary { background: var(--dock-accent, #2d6cdf); border-color: var(--dock-accent, #2d6cdf); color: #04122b; }
 button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .row.tight { flex-wrap: nowrap; gap: 8px; }
@@ -27,7 +27,7 @@ button:disabled { opacity: .5; cursor: default; }
 .bili-head h2 { margin-bottom: 4px; }
 .bili-head .muted { margin: 2px 0 0; }
 .path { margin-top: 8px; color: var(--dock-muted, #a1a1a6); font-size: 12px; word-break: break-all; }
-.error { min-height: 1.4em; margin: 8px 0 0; color: #c2413a; font-size: 12px; }
+.error { min-height: 1.4em; margin: 8px 0 0; color: #ff6b7a; font-size: 12px; }
 .error-tag {
   display: inline-block;
   margin-right: 6px;
@@ -99,7 +99,7 @@ button:disabled { opacity: .5; cursor: default; }
 .history-select { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
 .history-head h2 { margin: 0; }
-.history-tools { display: flex; align-items: center; gap: 8px; }
+.history-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .history-tools select { width: auto; min-width: 90px; }
 .history-tools button { margin: 0; }
 .queue-entry, .history-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; }

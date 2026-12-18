@@ -17,7 +17,7 @@ npm 包只带 `link-core.exe` 和 `pan-engine.exe`，不把 ffmpeg 塞回 npm。
 
 ## 资产契约
 
-在 GitHub Release 发布一个不可覆盖的 `linkdown-ffmpeg-<asset-id>.tar.gz`。压缩包根部直接放：
+在 GitHub Release 发布一个不可覆盖的 `ffmpeg-<asset-id>.tar.gz`。压缩包根部直接放：
 
 ```text
 ffmpeg.exe
@@ -190,9 +190,9 @@ manifest 随包为 `plugins/linkdown/ffmpeg-runtime.json`。
 仅写“源码看 yt-dlp/FFmpeg-Builds”不足以证明对应源码可获得。建议发布：
 
 ```text
-linkdown-ffmpeg-<asset-id>.tar.gz
-linkdown-ffmpeg-<asset-id>.tar.gz.sha256
-linkdown-ffmpeg-source-<asset-id>.tar.xz
+ffmpeg-<asset-id>.tar.gz
+ffmpeg-<asset-id>.tar.gz.sha256
+ffmpeg-source-<asset-id>.tar.xz
 ffmpeg-source-info.json
 ```
 
@@ -217,9 +217,9 @@ node --test plugins\linkdown\ffmpeg-runtime.test.mjs
 Atoll 3.0.1 隔离 home 实机验收：
 
 - 安装带新 UI/backend 的 `0.2.1` 开发包后，插件页显示“未安装”、`76.4 MB`、安装后 `188.0 MB` 和“下载组件”按钮。
-- 点击按钮调用 `linkdown.runtimeInstall`，后台任务启动；因 `v0.2.1` runtime 资产尚未上传，卡片按预期显示 `HTTP 404` 错误。
+- （历史记录）`v0.2.1` runtime 资产当时尚未上传，点击安装显示 `HTTP 404`；后续 `v0.2.1` 已发布正式 runtime 并完成公网重下验哈希，见 `docs/releases/0.2.1.md`。
 - 预装真实 runtime 到隔离插件数据目录后，重新加载页面显示“已就绪”和 ffmpeg 版本，安装按钮隐藏。
-- 后台安装进度状态由单元测试覆盖；成功下载进度尚未在真实公共资产上验收。
+- 后台安装进度状态由单元测试覆盖；真实公共资产的首次安装进度由 0.2.1 发布验收覆盖。
 
 ## 当前实现入口
 
@@ -253,7 +253,7 @@ if (current.state !== 'ready') {
 
 ## 发布顺序
 
-1. 构建并测量 runtime tar.gz，生成逐文件哈希和 `linkdown-ffmpeg-source`。
+1. 构建并测量 runtime tar.gz，生成逐文件哈希和 `ffmpeg-source`。
 2. 先把 runtime 资产和对应源码发布到不可变 release，再发布引用它们的插件包。
 3. 插件包构建时把 runtime URL、大小、SHA-256 写死。
 4. 在隔离 Atoll home 完成从 zero-runtime 到 ready 的验收。

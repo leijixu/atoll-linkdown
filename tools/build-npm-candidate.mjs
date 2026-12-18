@@ -327,7 +327,7 @@ function npmignoreSource() {
 }
 
 export function buildNpmCandidate(options) {
-  const version = options.version || '0.2.0';
+  const version = options.version || '';
   assertVersion(version);
   assertOutput(options);
   const {name: packageName, fileStem} = packageShape(options.packageName || DEFAULT_PACKAGE_NAME);
@@ -393,7 +393,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const key = process.argv[i];
     const value = process.argv[i + 1];
     if (!['--out', '--version', '--linkdown', '--package-name'].includes(key) || !value) {
-      fail('参数：--out <目录> --linkdown <sidecar目录> [--version x.y.z] [--package-name <名>]');
+    fail('参数：--out <目录> --linkdown <sidecar目录> --version x.y.z [--package-name <名>]');
     }
     if (key === '--version') options.version = value;
     else if (key === '--package-name') options.packageName = value;

@@ -5,6 +5,8 @@ import re
 import sys
 import threading
 import time
+from collections import deque
+from urllib.parse import urlparse
 
 
 def parse_args():
@@ -65,6 +67,8 @@ def normalize_proxy(value):
         raise ValueError("代理地址无效")
     if not proxy.lower().startswith(PROXY_SCHEMES):
         raise ValueError("代理只支持 http/https/socks5/socks5h")
+    if not urlparse(proxy).hostname:
+        raise ValueError("代理地址无效")
     return proxy
 
 
@@ -217,6 +221,8 @@ def option_needs_ffmpeg(option):
 
 
 def choose_download_option(options, option_index=-1, prefer_res=-1, prefer_kind=""):
+    if not options:
+        raise ValueError("这个视频没有可下载的清晰度")
     if option_index >= 0:
         if option_index >= len(options):
             raise ValueError("清晰度索引超出范围")
@@ -259,6 +265,7 @@ def resolve_ffmpeg_dir(value):
 
 def main():
     args = parse_args()
+    args.max_seconds = max(1, int(args.max_seconds))
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")
@@ -462,7 +469,7 @@ def main():
             print(json.dumps(result, ensure_ascii=False))
             sys.stdout.flush()
             os._exit(1)
-        updates = []
+        updates = deque(maxlen=10)
 
         def on_update(task):
             row = {
@@ -487,8 +494,9 @@ def main():
             time.sleep(0.5)
         if task.active:
             manager.cancel(task)
-            result["download"] = {"ok": False, "error": "download timeout", "errorKind": classify_error("download timeout"), "updates": updates[-10:]}
+            result["download"] = {"ok": False, "error": "download timeout", "errorKind": classify_error("download timeout"), "updates": list(updates)}
             print(json.dumps(result, ensure_ascii=False))
+            sys.stdout.flush()
             os._exit(1)
         result["download"] = {
             "ok": task.status in ("done", "exists"),
@@ -497,7 +505,7 @@ def main():
             "bytes": os.path.getsize(task.filepath) if task.filepath and os.path.exists(task.filepath) else 0,
             "error": task.error,
             "errorKind": classify_error(task.error),
-            "updates": updates[-10:],
+            "updates": list(updates),
         }
     print(json.dumps(result, ensure_ascii=False))
     sys.stdout.flush()
@@ -505,4 +513,11 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as exc:  # noqa: BLE001 - 未预期异常也要回结构化 JSON，不能只吐 traceback
+        message = str(exc) or exc.__class__.__name__
+        print(json.dumps({"ok": False, "error": message, "message": message,
+                          "errorKind": classify_error(message)}, ensure_ascii=False))
+        sys.stdout.flush()
+        os._exit(1)

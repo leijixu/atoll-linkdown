@@ -16,6 +16,7 @@ const SUBFOLDER_MODES = new Set(['none', 'platform', 'platform_uploader']);
 const SUB_LANGS = new Set(['zh_orig', 'zh', 'all']);
 const BATCH_QUALITIES = new Set(['best', '1080', '720', '480', 'audio']);
 const QUEUE_CONCURRENCY = {min: 1, max: 4};
+const TASK_CACHE_LIMIT = 200;
 const PROXY_SCHEMES = new Set(['http:', 'https:', 'socks5:', 'socks5h:']);
 const MAX_PROXY = 500;
 
@@ -461,6 +462,7 @@ export function createLinkdownService({
   let lastParsed = null;
   let downloadHistory = [];
   let historyWrite = Promise.resolve();
+  let settingsWrite = Promise.resolve();
   let biliLoginState = {state: 'idle', qr: '', png: '', status: '', message: '', account: null, error: '', startedAt: '', finishedAt: ''};
   let biliLoginChild = null;
   let biliLoginTimer = null;
@@ -481,7 +483,13 @@ export function createLinkdownService({
     } catch {
       settingsError = '设置读取失败，已使用默认值';
     }
-    fs.mkdirSync(settings.downloadDir, {recursive: true});
+    try {
+      fs.mkdirSync(settings.downloadDir, {recursive: true});
+    } catch {
+      settings.downloadDir = defaultDownloadDir();
+      settingsError = '下载目录不可用，已回退到默认目录';
+      try { fs.mkdirSync(settings.downloadDir, {recursive: true}); } catch {}
+    }
   }
 
   async function saveSettings(patch) {
@@ -507,8 +515,11 @@ export function createLinkdownService({
       batchQuality: settings.batchQuality,
       queueConcurrency: settings.queueConcurrency,
     });
-    if (context.storage?.write) await context.storage.write('config', 'settings.json', text);
-    else fs.writeFileSync(path.join(dataRoot, 'settings.json'), text);
+    const write = () => context.storage?.write
+      ? context.storage.write('config', 'settings.json', text)
+      : fs.writeFileSync(path.join(dataRoot, 'settings.json'), text);
+    settingsWrite = settingsWrite.then(write, write);
+    await settingsWrite;
   }
 
   function cleanHistoryRecord(row) {
@@ -716,6 +727,7 @@ export function createLinkdownService({
         videoQueue.push(id);
         batchTaskIds.push(id);
         if (!latestTask) latestTask = task;
+        if (videoQueue.length >= TASK_CACHE_LIMIT) break;
       }
       if (videoQueue.length) queuePaused = true;
     } catch {
@@ -1064,7 +1076,22 @@ export function createLinkdownService({
   }
 
   function videoQueueView() {
-    return batchTaskIds.map(id => publicTask(tasks.get(id))).filter(Boolean);
+    return batchTaskIds.slice(-TASK_CACHE_LIMIT).map(id => publicTask(tasks.get(id))).filter(Boolean);
+  }
+
+  // 长会话里 tasks/batchTaskIds 只增不删会累积完整解析结果；这里按上限淘汰最旧的已完成任务。
+  function pruneTaskCache() {
+    if (batchTaskIds.length <= TASK_CACHE_LIMIT) return;
+    let drop = batchTaskIds.length - TASK_CACHE_LIMIT;
+    for (const id of [...batchTaskIds]) {
+      if (drop <= 0) break;
+      const task = tasks.get(id);
+      if (task && ['done', 'error', 'cancelled'].includes(task.state)) {
+        tasks.delete(id);
+        batchTaskIds = batchTaskIds.filter(x => x !== id);
+        drop -= 1;
+      }
+    }
   }
 
   async function resolveVideoRuntime(required) {
@@ -1097,9 +1124,11 @@ export function createLinkdownService({
   }
 
   function spawnVideoTask(task, {ffmpegDir, required}) {
-    const dir = settings.downloadDir;
-    fs.mkdirSync(dir, {recursive: true});
-    const args = buildVideoArgs({
+    let child;
+    try {
+      const dir = settings.downloadDir;
+      fs.mkdirSync(dir, {recursive: true});
+      const args = buildVideoArgs({
       url: task.url,
       download: task.download,
       optionIndex: task.optionIndex,
@@ -1126,9 +1155,7 @@ export function createLinkdownService({
       // 明确需要 ffmpeg 却拿不到目录时（含安装器没有下载能力），让 link-core 拒绝合并，
       // 而不是悄悄下成「视频一条 + 音频一条」两个文件。
       ffmpegRequired: required && !ffmpegDir,
-    });
-    let child;
-    try {
+      });
       child = spawnImpl(paths.linkCore, args, {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -1219,6 +1246,7 @@ export function createLinkdownService({
       task.child = null;
       runningTasks.delete(task.id);
       recordDownload(task);
+      pruneTaskCache();
       persistQueue();
       pumpVideoQueue();
     });
@@ -1331,7 +1359,7 @@ export function createLinkdownService({
     // 1) 页面传来的 needsFfmpeg（按解析结果算好）；2) 最近一次解析结果的对应选项。
     // 解析本身从不需要 ffmpeg，所以解析任务永远跳过等待。
     const required = needsFfmpeg === true
-      || (download === true && (selectionNeedsFfmpeg(lastParsed, optionIndex) || settings.burnDanmaku === true));
+      || (download === true && (((lastParsed && lastParsed.url === target) ? selectionNeedsFfmpeg(lastParsed, optionIndex) : false) || settings.burnDanmaku === true));
     const id = ++nextTask;
     const task = {
       id,
@@ -1389,6 +1417,7 @@ export function createLinkdownService({
     if (!task) throw Error('未知任务');
     if (task.state === 'paused') {
       task.state = 'cancelled';
+      videoQueue = videoQueue.filter(item => item !== task.id);
       persistQueue();
       return view();
     }
@@ -1435,6 +1464,8 @@ export function createLinkdownService({
     for (const id of [...runningTasks]) {
       const task = tasks.get(id);
       if (!task) { runningTasks.delete(id); continue; }
+      // 全局暂停只作用于队列批次；单条交互任务不参与，避免被冻结后无法恢复。
+      if (!task.batchId) continue;
       if (task.state === 'running' || task.state === 'starting') {
         task.state = 'paused';
         if (task.child) { try { task.child.kill(); } catch {} task.child = null; }
@@ -1471,9 +1502,11 @@ export function createLinkdownService({
     if (!task) throw Error('未知任务');
     if (!['error', 'cancelled'].includes(task.state)) throw Error('当前任务不能重试');
     if (task.kind !== 'video-download') throw Error('只能重试视频下载任务');
+    if (!task.batchId) throw Error('只能重试队列中的任务');
     task.state = 'queued';
     task.error = '';
     task.errorKind = '';
+    task.historyRecorded = false;
     task.logs = [];
     task.result = null;
     task.progress = null;

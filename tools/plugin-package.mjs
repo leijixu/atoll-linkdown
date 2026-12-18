@@ -89,7 +89,8 @@ export function stagePlugin({stageRoot, version, service}) {
     if (!fs.existsSync(path.join(serviceDir, name))) fail(`sidecar 缺少 ${name}`);
   }
   copyDir(PLUGIN_SOURCE, path.join(stageRoot, 'plugins', 'linkdown'), item =>
-    item.name === 'tools' || item.name === '.tools' || item.name.includes('.test.')
+    item.name === 'tools' || item.name === '.tools' || item.name === 'service'
+      || item.name === '__pycache__' || item.name.includes('.test.')
   );
   copyFile(path.join(root, 'shared', 'dock.css'), path.join(stageRoot, 'shared', 'dock.css'));
   copyFile(path.join(SDK_ROOT, 'node', 'plugin.mjs'), path.join(stageRoot, 'plugins', 'linkdown', 'sdk.mjs'));
