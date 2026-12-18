@@ -29,7 +29,7 @@
 
 `tools/build-release.mjs` 改为复用同一装配模块、只多拷一层 `service/ffmpeg/`，并新增：
 
-- `--release-url` 显式指定目录直链（默认仍是 `releases/download/v<version>/linkdown.atoll-plugin`，发布前可改）；
+- `--release-url` 可显式指定目录直链，但必须匹配 `releases/download/v<version>/linkdown.atoll-plugin`（默认即该地址）；
 - 构建即断言 ffmpeg 目录含 DLL 与 `LICENSE.txt`，不出“半个 runtime”；
 - 产出 `release-build.json`（含 ffmpeg 字节数）。
 

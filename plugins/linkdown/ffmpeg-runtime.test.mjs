@@ -97,7 +97,10 @@ test('installer resumes a partial archive with Range and verifies the final hash
     fetchImpl: async (_url, init) => {
       assert.match(init.headers.Range, /^bytes=\d+-$/);
       const start = Number(init.headers.Range.slice(6, -1));
-      return new Response(data.archive.subarray(start), {status: 206});
+      return new Response(data.archive.subarray(start), {
+        status: 206,
+        headers: {'content-range': `bytes ${start}-${data.archive.length - 1}/${data.archive.length}`},
+      });
     },
   });
   const partDir = path.join(installer.runtimeRoot, 'downloads');
@@ -107,6 +110,132 @@ test('installer resumes a partial archive with Range and verifies the final hash
   const installed = await installer.install();
   assert.equal(installed.state, 'ready');
   assert.equal(await fsp.readFile(path.join(installed.path, 'avcodec-1.dll'), 'utf8'), 'codec-test');
+});
+
+test('installer restarts from zero when a 206 Content-Range does not match the local part', async t => {
+  const data = await fixture('atoll-ffmpeg-bad-range-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-bad-range-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  let rangeCalls = 0;
+  let fullCalls = 0;
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest: data.manifest,
+    fetchImpl: async (_url, init) => {
+      if (init.headers.Range) {
+        rangeCalls += 1;
+        return new Response(data.archive, {
+          status: 206,
+          headers: {'content-range': `bytes 0-${data.archive.length - 1}/${data.archive.length}`},
+        });
+      }
+      fullCalls += 1;
+      return new Response(data.archive, {status: 200});
+    },
+  });
+  const partDir = path.join(installer.runtimeRoot, 'downloads');
+  await fsp.mkdir(partDir, {recursive: true});
+  await fsp.writeFile(path.join(partDir, `${data.manifest.assetId}.tar.gz.part`), data.archive.subarray(0, 16));
+  const installed = await installer.install();
+  assert.equal(installed.state, 'ready');
+  assert.equal(rangeCalls, 1);
+  assert.equal(fullCalls, 1);
+});
+
+test('installer refuses a fresh lock and clears a stale one', async t => {
+  const data = await fixture('atoll-ffmpeg-lock-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-lock-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest: data.manifest,
+    fetchImpl: async () => new Response(data.archive, {status: 200}),
+  });
+  const lock = path.join(installer.runtimeRoot, 'install.lock');
+  await fsp.mkdir(installer.runtimeRoot, {recursive: true});
+  await fsp.writeFile(lock, JSON.stringify({pid: 999, token: 'other'}));
+  await assert.rejects(installer.install(), error => error instanceof RuntimeInstallError && error.code === 'RUNTIME_LOCKED');
+  const old = new Date(Date.now() - 60 * 60 * 1000);
+  await fsp.utimes(lock, old, old);
+  const installed = await installer.install();
+  assert.equal(installed.state, 'ready');
+  await assert.rejects(fsp.stat(lock), {code: 'ENOENT'});
+});
+
+test('installer retries a transient network failure', async t => {
+  const data = await fixture('atoll-ffmpeg-retry-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-retry-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  let calls = 0;
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest: data.manifest,
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError('network down');
+      return new Response(data.archive, {status: 200});
+    },
+  });
+  const installed = await installer.install();
+  assert.equal(installed.state, 'ready');
+  assert.equal(calls, 2);
+});
+
+test('installer rejects a 206 without Content-Range even when downloading from zero', async t => {
+  const data = await fixture('atoll-ffmpeg-206-nohdr-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-206-nohdr-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  let calls = 0;
+  const installer = createFfmpegRuntimeInstaller({
+    dataDirectory: target,
+    manifest: data.manifest,
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(data.archive, {status: 206});
+    },
+  });
+  await assert.rejects(installer.install(), error => error instanceof RuntimeInstallError && error.code === 'RUNTIME_DOWNLOAD_FAILED');
+  assert.equal(calls, 1);
+});
+
+test('two installers racing on a stale lock never install twice', async t => {
+  const data = await fixture('atoll-ffmpeg-lock-race-');
+  const target = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-lock-race-data-'));
+  t.after(async () => {
+    await fsp.rm(data.root, {recursive: true, force: true});
+    await fsp.rm(target, {recursive: true, force: true});
+  });
+  let fetches = 0;
+  const fetchImpl = async () => {
+    fetches += 1;
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return new Response(data.archive, {status: 200});
+  };
+  const one = createFfmpegRuntimeInstaller({dataDirectory: target, manifest: data.manifest, fetchImpl});
+  const two = createFfmpegRuntimeInstaller({dataDirectory: target, manifest: data.manifest, fetchImpl});
+  const lock = path.join(one.runtimeRoot, 'install.lock');
+  await fsp.mkdir(one.runtimeRoot, {recursive: true});
+  await fsp.writeFile(lock, '{}');
+  const old = new Date(Date.now() - 60 * 60 * 1000);
+  await fsp.utimes(lock, old, old);
+  const results = await Promise.allSettled([one.install(), two.install()]);
+  assert.equal(fetches, 1);
+  assert.ok(results.some(result => result.status === 'fulfilled'));
+  const bad = results.find(result => result.status === 'rejected'
+    && !(result.reason instanceof RuntimeInstallError && result.reason.code === 'RUNTIME_LOCKED'));
+  assert.equal(bad, undefined);
 });
 
 test('installer rejects a SHA mismatch and leaves no current runtime', async t => {

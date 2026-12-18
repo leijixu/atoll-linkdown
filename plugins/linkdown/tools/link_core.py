@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -70,6 +71,41 @@ def normalize_proxy(value):
     if not urlparse(proxy).hostname:
         raise ValueError("代理地址无效")
     return proxy
+
+
+@contextlib.contextmanager
+def real_appdata_scope(real_appdata):
+    """临时把 APPDATA 指回真实用户目录（读 firefox/opera Cookie 需要），退出时恢复。"""
+    saved = os.environ.get("APPDATA")
+    if real_appdata is not None:
+        os.environ["APPDATA"] = real_appdata
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = saved
+
+
+def patch_browser_cookies(real_appdata, core_module=None):
+    """link_core 为隔离配置把 APPDATA 指向插件数据目录；上游读浏览器 Cookie 时临时恢复真实 APPDATA。
+    只包装运行时函数，不改上游源码。"""
+    if core_module is None:
+        from app import core as core_module
+    original = getattr(core_module, "browser_mode_cookies", None)
+    if not callable(original):
+        return False
+    lock = threading.Lock()
+
+    def browser_mode_cookies(name, logger=None):
+        # 整个「切换 APPDATA → 读取 → 恢复」过程加锁，避免未来并发时环境变量互相覆盖。
+        with lock:
+            with real_appdata_scope(real_appdata):
+                return original(name, logger)
+
+    core_module.browser_mode_cookies = browser_mode_cookies
+    return True
 
 
 ERROR_KIND_RULES = (
@@ -274,6 +310,7 @@ def main():
     os.makedirs(args.data_dir, exist_ok=True)
     temp = os.path.join(args.data_dir, "tmp")
     os.makedirs(temp, exist_ok=True)
+    real_appdata = os.environ.get("APPDATA")
     os.environ["APPDATA"] = args.data_dir
     os.environ["PYTHONIOENCODING"] = "utf-8"
     os.environ["TEMP"] = temp
@@ -307,6 +344,8 @@ def main():
 
     from app import core
     from app.config import Settings
+
+    patch_browser_cookies(real_appdata, core)
 
     settings = Settings.load()
     settings.max_concurrent = 1

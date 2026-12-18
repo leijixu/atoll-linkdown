@@ -101,11 +101,28 @@ export function verifyArchive(bytes, {requireFfmpeg = true} = {}) {
   }
   const ffmpegFiles = [...files.keys()].filter(name => name.startsWith('service/ffmpeg/'));
   if (requireFfmpeg) {
-    for (const name of ['service/ffmpeg/ffmpeg.exe', 'service/ffmpeg/ffprobe.exe']) {
-      check(files.has(name), `发行资源缺失：${name}`);
+    const manifestBytes = files.get('plugins/linkdown/ffmpeg-runtime.json');
+    check(manifestBytes, '完整包缺少 ffmpeg runtime 清单');
+    let runtimeManifest;
+    try {
+      runtimeManifest = JSON.parse(manifestBytes.toString('utf8'));
+    } catch {
+      check(false, 'ffmpeg runtime 清单格式无效');
     }
-    check(ffmpegFiles.some(name => /\.dll$/i.test(name)), '完整包缺少 ffmpeg 运行时 DLL');
-    check(ffmpegFiles.some(name => /\/LICENSE\.txt$/i.test(name)), '完整包缺少 ffmpeg LICENSE.txt');
+    const expected = Object.keys(runtimeManifest.files || {}).sort();
+    check(expected.length > 0, 'ffmpeg runtime 清单未声明文件');
+    const actual = ffmpegFiles.map(name => name.slice('service/ffmpeg/'.length)).sort();
+    const missing = expected.filter(name => !actual.includes(name));
+    const extra = actual.filter(name => !expected.includes(name));
+    check(missing.length === 0, `完整包 ffmpeg 缺少文件：${missing.join(', ')}`);
+    check(extra.length === 0, `完整包 ffmpeg 含未声明文件：${extra.join(', ')}`);
+    for (const name of expected) {
+      const row = runtimeManifest.files[name] || {};
+      const body = files.get(`service/ffmpeg/${name}`);
+      check(body, `完整包 ffmpeg 缺少文件：${name}`);
+      check(body.length === Number(row.bytes), `完整包 ffmpeg 大小不符：${name}`);
+      check(hash(body) === String(row.sha256).toLowerCase(), `完整包 ffmpeg SHA-256 不符：${name}`);
+    }
   } else {
     check(ffmpegFiles.length === 0, 'npm 候选包不应包含 service/ffmpeg/');
   }
@@ -171,7 +188,10 @@ export function verifyRelease({dist}) {
   const catalog = JSON.parse(fs.readFileSync(path.join(dist, 'stable.json'), 'utf8'));
   check(catalog.schema === 1 && Array.isArray(catalog.plugins) && catalog.plugins.length === 1, '目录格式无效');
   const entry = catalog.plugins[0];
-  check(typeof entry.url === 'string' && /^https:\/\/github\.com\/leijixu\/atoll-linkdown\/releases\/download\/[^/]+\/linkdown\.atoll-plugin$/.test(entry.url), '目录下载地址不是本仓库 Release 直链');
+  const escapedVersion = String(entry.version || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  check(typeof entry.url === 'string'
+    && new RegExp(`^https://github\\.com/leijixu/atoll-linkdown/releases/download/v${escapedVersion}/linkdown\\.atoll-plugin$`).test(entry.url),
+  '目录下载地址不是本仓库 Release 直链');
   const name = 'linkdown.atoll-plugin';
   const bytes = fs.readFileSync(path.join(dist, name));
   const result = verifyArchive(bytes);

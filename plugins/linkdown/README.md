@@ -4,10 +4,11 @@ Atoll 插件适配层，调用两个本机 sidecar。首版只接入“视频 + 
 
 - `service/pan-engine.exe`：网盘分享引擎。当前适配层只验收了 Mega 公开分享；百度/夸克/123 未完成真实样本验收。该上游引擎还包含磁力、Telegram 等实现，但当前插件没有接入对应页面或命令。
 - `service/link-core.exe`：上游视频解析/下载核心的无头构建。
-- `service/ffmpeg/`（可选）：完整包可随附 gpl-shared 构建的 `ffmpeg.exe`、`ffprobe.exe` 和运行库；`0.2.0` npm 候选包不分发该目录，后续改为首次按 SHA-256 下载到插件数据目录。`ffmpeg-runtime.mjs` 提供安装器和校验逻辑，backend 提供 `linkdown.runtimeStatus` / `linkdown.runtimeInstall`，页面显示状态和进度，link-core 接受 `--ffmpeg-dir`。
+- `service/ffmpeg/`（可选）：完整包可随附 gpl-shared 构建的 `ffmpeg.exe`、`ffprobe.exe` 和运行库；`0.2.0` npm 候选包不分发该目录，后续改为首次按 SHA-256 下载到插件数据目录。`ffmpeg-runtime.mjs` 提供安装器和校验逻辑（断点续传校验 `Content-Range`、有限重试、安装锁心跳与过期接管），backend 提供 `linkdown.runtimeStatus` / `linkdown.runtimeInstall`，页面显示状态和进度，link-core 接受 `--ffmpeg-dir`。
 - 设置视图：内嵌在 `page.html`，由 `settings.js` 控制显隐；通用、B 站和高级设置通过 backend 持久化到插件数据目录，支持自动分文件夹、封面/字幕/弹幕保存及 B 站弹幕烧录。
 - 输入区：主操作（识别 / 解析 / 粘贴）、下载目录、快捷入口分区；支持从剪贴板一键粘贴，并统一空输入 / 加载中 / 失败提示。
 - 错误提示：解析失败按登录 / 不可用 / 网络 / 地区归类显示；任务失败可点「重试」，队列条目同样显示归类标签。
+- 浏览器 Cookie：`从浏览器读取 Cookie` 支持 Edge/Chrome/Firefox 等；读取 Firefox/Opera Cookie 时临时使用真实 `%APPDATA%`（不改变插件数据目录隔离）。
 - 下载队列：B 站合集/分P、我的收藏夹/稍后再看、B 站列表来源和 YouTube 频道/播放列表选集后可 1–4 路并发下载（默认 1），支持单集暂停/取消、全局暂停/继续、断点续传与失败批量重试；下载记录持久化并支持筛选、打开文件、多选批量删除、清空或重新下载；记住上次清晰度偏好。
 
 ## 首版范围

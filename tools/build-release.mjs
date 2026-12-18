@@ -4,9 +4,33 @@ import {createHash} from 'node:crypto';
 import {deflateRawSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {crc32} from './crc32.mjs';
-import {copyDir, fail, hash, inventory, PLUGIN_ID as pluginId, PLUGIN_NAME as pluginName, stagePlugin, walkFiles} from './plugin-package.mjs';
+import {copyDir, fail, hash, inventory, PLUGIN_ID as pluginId, PLUGIN_NAME as pluginName, root, stagePlugin, walkFiles} from './plugin-package.mjs';
 
 const pluginVersionDefault = '0.1.0';
+
+function validateFfmpegDir(ffmpegDir) {
+  const manifestPath = path.join(root, 'plugins', 'linkdown', 'ffmpeg-runtime.json');
+  if (!fs.existsSync(manifestPath)) fail(`缺少 ffmpeg runtime 清单：${manifestPath}`);
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const expected = Object.keys(manifest.files || {}).sort();
+  if (!expected.length) fail('ffmpeg runtime 清单未声明文件');
+  const entries = fs.readdirSync(ffmpegDir, {withFileTypes: true});
+  if (entries.some(item => !item.isFile())) fail('sidecar ffmpeg 目录包含子目录或链接');
+  const actual = entries.map(item => item.name).sort();
+  const missing = expected.filter(name => !actual.includes(name));
+  const extra = actual.filter(name => !expected.includes(name));
+  if (missing.length) fail(`sidecar ffmpeg 缺少文件：${missing.join(', ')}`);
+  if (extra.length) fail(`sidecar ffmpeg 含未声明文件：${extra.join(', ')}`);
+  for (const name of expected) {
+    const row = manifest.files[name] || {};
+    const bytes = fs.readFileSync(path.join(ffmpegDir, name));
+    if (bytes.length !== Number(row.bytes)) fail(`sidecar ffmpeg 大小不符：${name}`);
+    if (createHash('sha256').update(bytes).digest('hex') !== String(row.sha256).toLowerCase()) {
+      fail(`sidecar ffmpeg SHA-256 不符：${name}`);
+    }
+  }
+  return manifest;
+}
 
 function archive(directory) {
   const rows = [];
@@ -74,17 +98,9 @@ function build(options) {
   }
 
   const service = path.resolve(options.linkdown);
-  for (const name of ['ffmpeg.exe', 'ffprobe.exe']) {
-    if (!fs.existsSync(path.join(service, 'ffmpeg', name))) fail(`sidecar 缺少 ffmpeg/${name}`);
-  }
-  // 完整离线包必须带齐 ffmpeg runtime 的整目录；缺 DLL 的“半个 runtime”会让 link-core
-  // 校验通过却在合并时崩，构造上直接拒绝。LICENSE.txt 是 GPL-3.0 义务的一部分。
   const ffmpegDir = path.join(service, 'ffmpeg');
-  const dlls = fs.readdirSync(ffmpegDir, {withFileTypes: true}).filter(item => item.isFile() && /^[A-Za-z0-9_-]+\.dll$/i.test(item.name));
-  if (!dlls.length) fail('sidecar ffmpeg 目录缺少运行时 DLL（至少一个 *.dll）');
-  if (!fs.readdirSync(ffmpegDir).some(name => /^LICENSE\.txt$/i.test(name))) {
-    fail('sidecar ffmpeg 目录缺少 LICENSE.txt（GPL-3.0 义务）');
-  }
+  // 完整离线包必须与内置 ffmpeg-runtime.json 的文件集/大小/SHA 完全一致，避免旧 DLL/额外文件混入。
+  validateFfmpegDir(ffmpegDir);
 
   const out = path.resolve(options.out);
   const staged = path.join(out, 'staged');
@@ -112,10 +128,11 @@ function build(options) {
   manifest.files = inventory(stageRoot);
   fs.writeFileSync(path.join(stageRoot, 'plugin.json'), JSON.stringify(manifest, null, 2) + '\n');
   const file = 'linkdown.atoll-plugin';
-  // 官网目录里的下载地址可被覆盖：默认指向与包版本一致的 tag；正式发布前由 --release-url 指定真实 tag。
+  // 目录下载地址必须指向与包版本一致的 release tag（v${version}）。
   const releaseUrl = options.releaseUrl || `https://github.com/leijixu/atoll-linkdown/releases/download/v${version}/${file}`;
-  if (!/^https:\/\/github\.com\/leijixu\/atoll-linkdown\/releases\/download\/[^/]+\/linkdown\.atoll-plugin$/.test(releaseUrl)) {
-    fail('--release-url 必须是本仓库 Release 的 linkdown.atoll-plugin 直链');
+  const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!new RegExp(`^https://github\\.com/leijixu/atoll-linkdown/releases/download/v${escapedVersion}/linkdown\\.atoll-plugin$`).test(releaseUrl)) {
+    fail(`--release-url 必须是本仓库 Release 的 linkdown.atoll-plugin 直链（tag 为 v${version}）`);
   }
   const bytes = archive(stageRoot);
   fs.writeFileSync(path.join(dist, file), bytes);

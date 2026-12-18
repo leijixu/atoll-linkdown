@@ -102,6 +102,54 @@ class ProxyTests(unittest.TestCase):
             LINK_CORE.normalize_proxy("http://")
 
 
+class AppDataCookieTests(unittest.TestCase):
+    def test_browser_cookie_read_sees_real_appdata_and_restores(self):
+        import types
+        seen = {}
+
+        def fake(name, logger=None):
+            seen["appdata"] = os.environ.get("APPDATA")
+            return ["cookie"]
+
+        module = types.SimpleNamespace(browser_mode_cookies=fake)
+        old = os.environ.get("APPDATA")
+        os.environ["APPDATA"] = r"G:\plugin-data"
+        try:
+            self.assertTrue(LINK_CORE.patch_browser_cookies(r"C:\Users\me\AppData\Roaming", module))
+            self.assertEqual(module.browser_mode_cookies("firefox"), ["cookie"])
+            self.assertEqual(seen["appdata"], r"C:\Users\me\AppData\Roaming")
+            self.assertEqual(os.environ.get("APPDATA"), r"G:\plugin-data")
+        finally:
+            if old is None:
+                os.environ.pop("APPDATA", None)
+            else:
+                os.environ["APPDATA"] = old
+
+    def test_patch_is_noop_when_upstream_has_no_browser_cookies(self):
+        import types
+        self.assertFalse(LINK_CORE.patch_browser_cookies("C:\\real", types.SimpleNamespace()))
+
+    def test_appdata_restored_when_browser_read_raises(self):
+        import types
+
+        def boom(name, logger=None):
+            raise RuntimeError("boom")
+
+        module = types.SimpleNamespace(browser_mode_cookies=boom)
+        old = os.environ.get("APPDATA")
+        os.environ["APPDATA"] = r"G:\plugin-data"
+        try:
+            LINK_CORE.patch_browser_cookies(r"C:\Users\me\AppData\Roaming", module)
+            with self.assertRaises(RuntimeError):
+                module.browser_mode_cookies("firefox")
+            self.assertEqual(os.environ.get("APPDATA"), r"G:\plugin-data")
+        finally:
+            if old is None:
+                os.environ.pop("APPDATA", None)
+            else:
+                os.environ["APPDATA"] = old
+
+
 class DownloadOptionTests(unittest.TestCase):
     class Option:
         def __init__(self, kind, res=0, size=0, convert=""):

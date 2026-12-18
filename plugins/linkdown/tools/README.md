@@ -40,12 +40,12 @@ python -m unittest discover -s plugins\linkdown\tools -p "test_*.py"
 使用 yt-dlp FFmpeg-Builds 的 `win64 gpl-shared` ZIP：
 
 ```powershell
-pwsh -File plugins\linkdown\tools\build-ffmpeg.ps1 -Zip <ffmpeg-master-latest-win64-gpl-shared.zip>
+pwsh -File plugins\linkdown\tools\build-ffmpeg.ps1 -Zip <ffmpeg-master-latest-win64-gpl-shared.zip> -Sha256 <64位十六进制>
 ```
 
-只复制 `ffmpeg.exe`、`ffprobe.exe` 和 DLL 到 `service/ffmpeg/`，不复制
-`ffplay` 和 HTML 文档。当前实测 9 个必需文件约 187.98 MB，最大
-`avcodec-63.dll` 约 117.71 MB，低于 Atoll 单文件 128 MB 限制。
+只复制 `ffmpeg.exe`、`ffprobe.exe`、DLL 和 `LICENSE.txt` 到 `service/ffmpeg/`，不复制
+`ffplay` 和 HTML 文档；`-Sha256` 必填并校验 ZIP 摘要，输出的文件集/大小/SHA-256 需与
+`plugins/linkdown/ffmpeg-runtime.json` 清单一致。
 
 ## 4. ffmpeg runtime 资产
 

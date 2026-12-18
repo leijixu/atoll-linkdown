@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import {createHash} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
 import {Readable} from 'node:stream';
 
@@ -23,7 +23,9 @@ const RESERVED_NAMES = new Set([
   'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
 ]);
 const LOCK_STALE_MS = 15 * 60 * 1000;
-const MIN_FREE_BYTES = 32 * 1024 * 1024;
+const LOCK_HEARTBEAT_MS = 30 * 1000;
+const LOCK_TAKEOVER_STALE_MS = 30 * 1000;
+const MIN_FREE_BYTES = 450 * 1024 * 1024;
 
 export class RuntimeInstallError extends Error {
   constructor(code, message, cause) {
@@ -217,17 +219,20 @@ async function writeAtomic(file, bytes) {
   await fsp.mkdir(path.dirname(file), {recursive: true});
   const temp = `${file}.${process.pid}.${Date.now()}.tmp`;
   const handle = await fsp.open(temp, 'wx', 0o600);
+  let wrote = false;
   try {
     await handle.writeFile(bytes);
     await handle.sync();
+    wrote = true;
   } finally {
-    await handle.close();
+    await handle.close().catch(() => {});
+    if (!wrote) await fsp.rm(temp, {force: true}).catch(() => {});
   }
   try {
     await fsp.rename(temp, file);
   } catch (error) {
     if (!['EEXIST', 'EPERM'].includes(error.code)) {
-      await fsp.rm(temp, {force: true});
+      await fsp.rm(temp, {force: true}).catch(() => {});
       throw error;
     }
     await fsp.rm(file, {force: true});
@@ -237,14 +242,11 @@ async function writeAtomic(file, bytes) {
 
 async function acquireLock(lockPath, now) {
   await fsp.mkdir(path.dirname(lockPath), {recursive: true});
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  const token = randomUUID();
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    let handle;
     try {
-      const handle = await fsp.open(lockPath, 'wx', 0o600);
-      await handle.writeFile(JSON.stringify({pid: process.pid, startedAt: new Date(now()).toISOString()}));
-      return async () => {
-        await handle.close().catch(() => {});
-        await fsp.rm(lockPath, {force: true}).catch(() => {});
-      };
+      handle = await fsp.open(lockPath, 'wx', 0o600);
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
       let stale = false;
@@ -255,10 +257,66 @@ async function acquireLock(lockPath, now) {
         stale = true;
       }
       if (!stale) fail('RUNTIME_LOCKED', '另一个 ffmpeg runtime 安装正在进行');
-      await fsp.rm(lockPath, {force: true});
+      await breakStaleLock(lockPath, now);
+      continue;
     }
+    try {
+      await handle.writeFile(JSON.stringify({pid: process.pid, token, startedAt: new Date(now()).toISOString()}));
+    } catch (error) {
+      await handle.close().catch(() => {});
+      await fsp.rm(lockPath, {force: true}).catch(() => {});
+      throw error;
+    }
+    return {
+      refresh: async () => {
+        const stamp = new Date(now());
+        await handle.utimes(stamp, stamp).catch(() => {});
+      },
+      release: async () => {
+        await handle.close().catch(() => {});
+        try {
+          const row = JSON.parse(await fsp.readFile(lockPath, 'utf8'));
+          if (row?.token === token) await fsp.rm(lockPath, {force: true}).catch(() => {});
+        } catch {}
+      },
+    };
   }
   fail('RUNTIME_LOCKED', '无法取得 ffmpeg runtime 安装锁');
+}
+
+// 用独立 takeover 互斥文件串行化「确认过期 → 清理 → 重新建锁」：
+// 持锁期间重新 stat 主锁，避免两个安装器同时把对方刚建的新锁当过期清掉。
+async function breakStaleLock(lockPath, now) {
+  const takeover = `${lockPath}.takeover`;
+  let guard;
+  try {
+    guard = await fsp.open(takeover, 'wx', 0o600);
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    try {
+      const stat = await fsp.stat(takeover);
+      if (now() - stat.mtimeMs > LOCK_TAKEOVER_STALE_MS) await fsp.rm(takeover, {force: true}).catch(() => {});
+    } catch {}
+    return;
+  }
+  try {
+    let stale = false;
+    try {
+      const stat = await fsp.stat(lockPath);
+      stale = now() - stat.mtimeMs > LOCK_STALE_MS;
+    } catch {
+      stale = true;
+    }
+    if (!stale) return;
+    const stalePath = `${lockPath}.stale-${randomUUID()}`;
+    try {
+      await fsp.rename(lockPath, stalePath);
+      await fsp.rm(stalePath, {force: true}).catch(() => {});
+    } catch {}
+  } finally {
+    await guard.close().catch(() => {});
+    await fsp.rm(takeover, {force: true}).catch(() => {});
+  }
 }
 
 async function fetchFollowing(url, init, fetchImpl) {
@@ -321,7 +379,14 @@ export function createFfmpegRuntimeInstaller({dataDirectory, manifest: inputMani
     return {state: 'ready', assetId: manifest.assetId, path: packageRoot, installedAt: current.installedAt || ''};
   }
 
-  async function download(onProgress, signal) {
+  function cancelBody(response) {
+    try {
+      const result = response?.body?.cancel?.();
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch {}
+  }
+
+  async function downloadAttempt(onProgress, signal) {
     await fsp.mkdir(downloadsRoot, {recursive: true});
     let start = await fileSize(partFile);
     if (start > manifest.bytes) {
@@ -332,6 +397,7 @@ export function createFfmpegRuntimeInstaller({dataDirectory, manifest: inputMani
     if (start > 0) headers.Range = `bytes=${start}-`;
     let response = await fetchFollowing(manifest.url, {headers, signal}, fetchImpl);
     if (start > 0 && response.status === 416) {
+      cancelBody(response);
       await fsp.rm(partFile, {force: true});
       start = 0;
       delete headers.Range;
@@ -340,7 +406,40 @@ export function createFfmpegRuntimeInstaller({dataDirectory, manifest: inputMani
     let append = start > 0 && response.status === 206;
     if (response.status === 200) append = false;
     if (![200, 206].includes(response.status) || !response.body) {
-      fail('RUNTIME_DOWNLOAD_FAILED', `ffmpeg runtime 下载失败：HTTP ${response.status}`);
+      cancelBody(response);
+      const error = new RuntimeInstallError('RUNTIME_DOWNLOAD_FAILED', `ffmpeg runtime 下载失败：HTTP ${response.status}`);
+      error.nonRetryable = response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status);
+      throw error;
+    }
+    if (response.status === 206) {
+      const expectedStart = append ? start : 0;
+      const range = String(response.headers.get('content-range') || '').trim();
+      const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(range);
+      const valid = match
+        && Number(match[1]) === expectedStart
+        && Number(match[2]) >= Number(match[1])
+        && Number(match[2]) < manifest.bytes
+        && Number(match[3]) === manifest.bytes;
+      if (!valid) {
+        cancelBody(response);
+        if (!append) {
+          const error = new RuntimeInstallError('RUNTIME_DOWNLOAD_FAILED', 'ffmpeg runtime 206 响应缺少或包含无效 Content-Range');
+          error.nonRetryable = true;
+          throw error;
+        }
+        // 206 的 Content-Range 与本地偏移/清单总长不符：删掉 .part，本次从头重下。
+        await fsp.rm(partFile, {force: true});
+        start = 0;
+        append = false;
+        delete headers.Range;
+        response = await fetchFollowing(manifest.url, {headers, signal}, fetchImpl);
+        if (response.status !== 200 || !response.body) {
+          cancelBody(response);
+          const error = new RuntimeInstallError('RUNTIME_DOWNLOAD_FAILED', `ffmpeg runtime 断点续传范围不匹配，重新下载失败：HTTP ${response.status}`);
+          error.nonRetryable = response.status >= 400 && response.status < 500 && ![408, 429].includes(response.status);
+          throw error;
+        }
+      }
     }
     if (!append) start = 0;
     const handle = await fsp.open(partFile, append ? 'a' : 'w', 0o600);
@@ -363,14 +462,30 @@ export function createFfmpegRuntimeInstaller({dataDirectory, manifest: inputMani
       }
       await handle.sync();
     } finally {
-      await handle.close();
+      await handle.close().catch(() => {});
     }
     if (tooLarge) {
       await fsp.rm(partFile, {force: true});
-      fail('RUNTIME_DOWNLOAD_FAILED', 'ffmpeg runtime 下载超过清单大小');
+      const error = new RuntimeInstallError('RUNTIME_DOWNLOAD_FAILED', 'ffmpeg runtime 下载超过清单大小');
+      error.nonRetryable = true;
+      throw error;
     }
     if (received !== manifest.bytes || await fileSize(partFile) !== manifest.bytes) {
       fail('RUNTIME_DOWNLOAD_FAILED', 'ffmpeg runtime 下载大小与清单不一致');
+    }
+  }
+
+  async function download(onProgress, signal) {
+    const attempts = 3;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        return await downloadAttempt(onProgress, signal);
+      } catch (error) {
+        if (signal?.aborted || error?.nonRetryable) throw error;
+        if (error instanceof RuntimeInstallError && error.code !== 'RUNTIME_DOWNLOAD_FAILED') throw error;
+        if (attempt === attempts) throw error;
+        await new Promise(resolve => setTimeout(resolve, 300 * attempt * attempt));
+      }
     }
   }
 
@@ -449,14 +564,22 @@ export function createFfmpegRuntimeInstaller({dataDirectory, manifest: inputMani
     if (before.state === 'ready') return {...before, alreadyInstalled: true};
     if (typeof fetchImpl !== 'function') fail('RUNTIME_CONFIG_INVALID', '当前环境没有可用的 fetch');
     await fsp.mkdir(runtimeRoot, {recursive: true});
-    const release = await acquireLock(lockFile, now);
+    const lock = await acquireLock(lockFile, now);
     let staging = '';
+    let heartbeat = null;
     try {
+      // 慢网下载超过 LOCK_STALE_MS 时也要保住锁；后台定时刷新 mtime。
+      heartbeat = setInterval(() => {
+        lock.refresh();
+      }, LOCK_HEARTBEAT_MS);
+      heartbeat.unref?.();
       try {
         const stats = await fsp.statfs(dataRoot);
         const totalFiles = Object.values(manifest.files).reduce((total, row) => total + row.bytes, 0);
         const available = Number(stats.bavail) * Number(stats.bsize);
-        if (Number.isFinite(available) && available < manifest.bytes + totalFiles + MIN_FREE_BYTES) {
+        // 峰值：.part(~bytes) + 解包 staging(~files) + 旧 runtime 备份(~files)；同时不低于 450MB 设计预算。
+        const required = Math.max(MIN_FREE_BYTES, manifest.bytes + 2 * totalFiles);
+        if (Number.isFinite(available) && available < required) {
           fail('RUNTIME_NO_SPACE', '磁盘可用空间不足，无法安装 ffmpeg runtime');
         }
       } catch (error) {
@@ -474,8 +597,9 @@ export function createFfmpegRuntimeInstaller({dataDirectory, manifest: inputMani
       }
       return {...installed, alreadyInstalled: false};
     } finally {
+      if (heartbeat) clearInterval(heartbeat);
       if (staging) await fsp.rm(staging, {recursive: true, force: true}).catch(() => {});
-      await release();
+      await lock.release();
     }
   }
 
