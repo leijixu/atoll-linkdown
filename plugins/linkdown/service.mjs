@@ -1346,7 +1346,6 @@ export function createLinkdownService({
       if (!firstTask) firstTask = task;
     }
     if (runningTasks.size === 0) latestTask = firstTask;
-    queuePaused = false;
     pumpVideoQueue();
     persistQueue();
     return {ids, task: publicTask(latestTask), videoQueue: videoQueueView(), queuePaused};
@@ -1480,7 +1479,9 @@ export function createLinkdownService({
     if (biliLoginChild) biliLoginChild.kill();
     cleanupBiliLogin();
     persistQueue();
-    await queueWrite;
+    await queueWrite.catch(() => {});
+    await historyWrite.catch(() => {});
+    await settingsWrite.catch(() => {});
     for (const id of videoQueue) {
       const task = tasks.get(id);
       if (task) task.state = 'cancelled';
@@ -1513,7 +1514,6 @@ export function createLinkdownService({
     task.ffmpeg = {...task.ffmpeg, state: 'queued', fallback: false, reason: 'queued', note: ''};
     if (!videoQueue.includes(task.id)) videoQueue.push(task.id);
     if (runningTasks.size === 0) latestTask = task;
-    queuePaused = false;
     persistQueue();
     pumpVideoQueue();
     return view();

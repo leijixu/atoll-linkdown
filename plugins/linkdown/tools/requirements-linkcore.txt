@@ -1,3 +1,4 @@
+# 直接依赖版本锁；完整传递依赖与哈希见 requirements-linkcore.lock.txt。
 yt-dlp[default]==2026.11.23
 yt-dlp-ejs==0.8.0
 curl_cffi==0.16.3

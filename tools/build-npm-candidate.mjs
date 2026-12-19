@@ -10,20 +10,25 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {deflateRawSync, gunzipSync, gzipSync, inflateRawSync} from 'node:zlib';
+import {deflateRawSync, gunzipSync, gzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {crc32} from './crc32.mjs';
 import {
   PLUGIN_ID as pluginId,
   PLUGIN_SOURCE,
   STORAGE_DIRECTORY as storageDirectory,
+  assertArchivePath,
   assertOutput,
+  assertNoArchivePathCollisions,
+  assertUniqueArchivePath,
   assertVersion,
   copyDir,
   copyFile,
+  decodeArchiveText,
   fail,
   hash,
   inventory,
+  readStrictZip,
   root,
   stagePlugin,
   walkFiles,
@@ -49,8 +54,9 @@ function packageShape(name) {
 export function makeZip(rows) {
   const parts = [];
   const central = [];
+  const sorted = [...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   let offset = 0;
-  for (const [name, bytes] of [...rows].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+  for (const [name, bytes] of sorted) {
     const encodedName = Buffer.from(name);
     const body = bytes.length >= 160 ? deflateRawSync(bytes, {level: 9}) : bytes;
     const method = body.length < bytes.length ? 8 : 0;
@@ -84,44 +90,15 @@ export function makeZip(rows) {
   const directory = Buffer.concat(central);
   const tail = Buffer.alloc(22);
   tail.writeUInt32LE(0x06054b50);
-  tail.writeUInt16LE(rows.length, 8);
-  tail.writeUInt16LE(rows.length, 10);
+  tail.writeUInt16LE(sorted.length, 8);
+  tail.writeUInt16LE(sorted.length, 10);
   tail.writeUInt32LE(directory.length, 12);
   tail.writeUInt32LE(offset, 16);
   return Buffer.concat([...parts, directory, tail]);
 }
 
 export function readZip(bytes) {
-  const files = new Map();
-  let offset = 0;
-  while (offset + 4 <= bytes.length && bytes.readUInt32LE(offset) === 0x04034b50) {
-    if (offset + 30 > bytes.length) fail('插件 ZIP 文件头截断');
-    const flags = bytes.readUInt16LE(offset + 6);
-    const method = bytes.readUInt16LE(offset + 8);
-    const checksum = bytes.readUInt32LE(offset + 14);
-    const packed = bytes.readUInt32LE(offset + 18);
-    const size = bytes.readUInt32LE(offset + 22);
-    const length = bytes.readUInt16LE(offset + 26);
-    const extra = bytes.readUInt16LE(offset + 28);
-    if (flags & 0x09 || ![0, 8].includes(method)) fail('插件 ZIP 含加密、流描述或不支持的压缩方式');
-    const body = offset + 30 + length + extra;
-    if (body + packed > bytes.length || size > 128 * 1024 * 1024) fail('插件 ZIP 资源长度无效');
-    const name = bytes.subarray(offset + 30, offset + 30 + length).toString('utf8');
-    if (!name || name.includes('\\') || name.split('/').some(part => !part || part === '.' || part === '..')) {
-      fail(`插件 ZIP 资源路径无效：${name}`);
-    }
-    if (files.has(name)) fail(`插件 ZIP 重复资源：${name}`);
-    const content = method === 0
-      ? Buffer.from(bytes.subarray(body, body + packed))
-      : inflateRawSync(bytes.subarray(body, body + packed), {maxOutputLength: 128 * 1024 * 1024});
-    if (content.length !== size || crc32(content) !== checksum) fail(`插件 ZIP CRC 或长度错误：${name}`);
-    files.set(name, content);
-    offset = body + packed;
-  }
-  if (!files.size || offset + 4 > bytes.length || bytes.readUInt32LE(offset) !== 0x02014b50) fail('插件 ZIP 中央目录缺失');
-  if (bytes.readUInt32LE(bytes.length - 22) !== 0x06054b50) fail('插件 ZIP 结尾缺失');
-  if (bytes.readUInt16LE(bytes.length - 12) !== files.size) fail('插件 ZIP 资源数量不一致');
-  return files;
+  return readStrictZip(bytes, '插件 ZIP');
 }
 
 // ---------------------------------------------------------------- npm tarball
@@ -173,39 +150,91 @@ export function makeTarGz(rows) {
   return gzipSync(Buffer.concat(parts), {level: 9, mtime: 0});
 }
 
-function field(header, start, length) {
-  return header.subarray(start, start + length).toString('utf8').replace(/\0.*$/, '');
+function tarString(header, start, length, label) {
+  const raw = header.subarray(start, start + length);
+  const end = raw.indexOf(0);
+  if (end === -1) return decodeArchiveText(raw, `tar ${label} `);
+  for (let index = end + 1; index < raw.length; index += 1) {
+    if (raw[index] !== 0) fail(`tar 字符串字段含尾随非零字节：${label}`);
+  }
+  return decodeArchiveText(raw.subarray(0, end), `tar ${label} `);
+}
+
+function tarOctal(header, start, length, label) {
+  const raw = header.subarray(start, start + length);
+  let phase = 0;
+  let digits = 0;
+  let value = 0;
+  for (const byte of raw) {
+    if (phase === 2) {
+      if (byte !== 0x00 && byte !== 0x20) fail(`tar 八进制字段填充后含非法字节：${label}`);
+      continue;
+    }
+    if (phase === 0 && byte === 0x20) continue;
+    if (byte >= 0x30 && byte <= 0x37) {
+      phase = 1;
+      value = value * 8 + (byte - 0x30);
+      digits += 1;
+      if (!Number.isSafeInteger(value)) fail(`tar 字段溢出：${label}`);
+      continue;
+    }
+    if (byte === 0x00 || byte === 0x20) {
+      phase = 2;
+      continue;
+    }
+    fail(`tar 字段不是合法八进制：${label}`);
+  }
+  if (!digits) fail(`tar 字段为空：${label}`);
+  return value;
 }
 
 export function readTarGz(bytes) {
   const plain = gunzipSync(bytes, {maxOutputLength: 256 * 1024 * 1024});
+  if (plain.length % 512 !== 0) fail('npm tar 长度不是 512 对齐');
   const files = new Map();
+  const seen = new Set();
   let offset = 0;
+  let total = 0;
+  let ended = false;
   while (offset + 512 <= plain.length) {
     const header = plain.subarray(offset, offset + 512);
-    if (header.every(byte => byte === 0)) break;
-    const name = field(header, 0, 100);
-    const prefix = field(header, 345, 155);
+    if (header.every(byte => byte === 0)) {
+      ended = true;
+      break;
+    }
+    if (header.subarray(257, 263).toString('ascii') !== 'ustar\0') fail('tar 头缺少 ustar 标识');
+    const name = tarString(header, 0, 100, 'name');
+    const prefix = tarString(header, 345, 155, 'prefix');
     const full = prefix ? `${prefix}/${name}` : name;
-    const size = Number.parseInt(field(header, 124, 12), 8);
-    const kind = String.fromCharCode(header[156] || 0x30);
-    const stored = Number.parseInt(field(header, 148, 8), 8);
+    tarOctal(header, 100, 8, 'mode');
+    tarOctal(header, 108, 8, 'uid');
+    tarOctal(header, 116, 8, 'gid');
+    const size = tarOctal(header, 124, 12, 'size');
+    tarOctal(header, 136, 12, 'mtime');
+    const stored = tarOctal(header, 148, 8, 'checksum');
+    const kind = header[156];
     const copy = Buffer.from(header);
     copy.fill(0x20, 148, 156);
     if (!Number.isSafeInteger(size) || size < 0 || copy.reduce((t, b) => t + b, 0) !== stored) fail(`tar 头校验失败：${full}`);
     const body = offset + 512;
-    if (body + size > plain.length) fail(`tar 内容截断：${full}`);
-    if (kind !== '0' && kind !== '\0') fail(`tar 含非普通文件：${full}`);
+    if (size > 128 * 1024 * 1024 || body + size > plain.length) fail(`tar 内容截断或过大：${full}`);
+    if (kind !== 0x30 && kind !== 0x00) fail(`tar 含非普通文件：${full}`);
     if (!full.startsWith('package/')) fail(`npm 包路径不在 package/ 下：${full}`);
     const relative = full.slice('package/'.length);
-    if (!relative || relative.split('/').some(part => !part || part === '.' || part === '..' || part.includes('\\'))) {
-      fail(`npm 包路径无效：${full}`);
-    }
-    if (files.has(relative)) fail(`npm 包重复文件：${relative}`);
+    assertArchivePath(relative, 'npm 包');
+    assertUniqueArchivePath(seen, relative, 'npm 包');
     files.set(relative, plain.subarray(body, body + size));
+    total += size;
+    if (total > 256 * 1024 * 1024) fail('npm 包展开大小超过限额');
     offset = body + Math.ceil(size / 512) * 512;
   }
   if (!files.size) fail('npm 包为空');
+  if (!ended) fail('npm 包缺少结束块');
+  if (plain.length - offset < 1024) fail('npm 包结束块不足 1024 字节');
+  for (let index = offset; index < plain.length; index += 1) {
+    if (plain[index] !== 0) fail('npm 包结束块后含非零数据');
+  }
+  assertNoArchivePathCollisions(files, 'npm 包');
   return files;
 }
 

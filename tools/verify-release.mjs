@@ -1,11 +1,10 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
-import {inflateRawSync} from 'node:zlib';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {crc32} from './crc32.mjs';
+import {readStrictZip} from './plugin-package.mjs';
+import {validateRuntimeManifest} from '../plugins/linkdown/ffmpeg-runtime.mjs';
 
 const pluginId = 'leijixu.linkdown';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -14,54 +13,82 @@ const check = (condition, message) => {
 };
 
 function checkModuleSyntax(name, source) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-verify-'));
-  try {
-    const file = path.join(dir, path.posix.basename(name));
-    fs.writeFileSync(file, source);
-    const result = spawnSync(process.execPath, ['--check', file], {stdio: 'ignore', timeout: 30000});
-    check(!result.error, `模块语法校验无法执行：${name}（${result.error?.code ?? '未知错误'}）`);
-    check(result.status === 0, `模块语法错误：${name}（node --check 退出码 ${result.status}）`);
-  } finally {
-    fs.rmSync(dir, {recursive: true, force: true});
+  const result = spawnSync(process.execPath, ['--input-type=module', '--check'], {
+    input: source,
+    encoding: 'utf8',
+    stdio: ['pipe', 'ignore', 'pipe'],
+    timeout: 30000,
+  });
+  check(!result.error, `模块语法校验无法执行：${name}（${result.error?.code ?? '未知错误'}）`);
+  if (result.status !== 0) {
+    const detail = String(result.stderr || '').trim().split(/\r?\n/).slice(0, 3).join(' ');
+    check(false, `模块语法错误：${name}（node --check 退出码 ${result.status}${detail ? `：${detail}` : ''}）`);
   }
 }
 
-function readArchive(bytes) {
-  const files = new Map();
-  let offset = 0;
-  let total = 0;
-  while (offset + 4 <= bytes.length && bytes.readUInt32LE(offset) === 0x04034b50) {
-    check(offset + 30 <= bytes.length, 'ZIP 文件头截断');
-    const flags = bytes.readUInt16LE(offset + 6);
-    const method = bytes.readUInt16LE(offset + 8);
-    const checksum = bytes.readUInt32LE(offset + 14);
-    const packed = bytes.readUInt32LE(offset + 18);
-    const size = bytes.readUInt32LE(offset + 22);
-    const length = bytes.readUInt16LE(offset + 26);
-    const extra = bytes.readUInt16LE(offset + 28);
-    const body = offset + 30 + length + extra;
-    check(!(flags & 9) && [0, 8].includes(method), 'ZIP 加密、流描述或压缩格式不支持');
-    check(body + packed <= bytes.length && size <= 128 * 1024 * 1024, 'ZIP 资源长度无效');
-    const name = bytes.subarray(offset + 30, offset + 30 + length).toString('utf8');
-    check(name && !name.includes('\\') && !name.includes(':') && !name.split('/').some(part => !part || part === '.' || part === '..'), 'ZIP 资源路径无效');
-    check(!files.has(name), 'ZIP 重复资源');
-    const content = method === 0
-      ? bytes.subarray(body, body + packed)
-      : inflateRawSync(bytes.subarray(body, body + packed), {maxOutputLength: 128 * 1024 * 1024});
-    check(content.length === size && crc32(content) === checksum, `ZIP CRC 或长度错误：${name}`);
-    total += size;
-    check(total <= 512 * 1024 * 1024, 'ZIP 展开大小超过限额');
-    files.set(name, content);
-    offset = body + packed;
+function readRuntimeManifest(files, label) {
+  const manifestBytes = files.get('plugins/linkdown/ffmpeg-runtime.json');
+  check(manifestBytes, `${label}缺少 ffmpeg runtime 清单`);
+  let manifest;
+  try {
+    manifest = JSON.parse(manifestBytes.toString('utf8'));
+  } catch {
+    check(false, 'ffmpeg runtime 清单格式无效');
   }
-  check(files.size > 0 && offset + 4 <= bytes.length && bytes.readUInt32LE(offset) === 0x02014b50, 'ZIP 中央目录缺失');
-  check(bytes.length >= 22 && bytes.readUInt32LE(bytes.length - 22) === 0x06054b50, 'ZIP 结尾缺失');
-  check(bytes.readUInt16LE(bytes.length - 12) === files.size, 'ZIP 资源数量不一致');
-  return files;
+  try {
+    validateRuntimeManifest(manifest);
+  } catch (error) {
+    check(false, `${label}ffmpeg runtime 清单无效：${error.message}`);
+  }
+  return manifest;
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function runtimeReleaseTag(runtimeManifest) {
+  let pathname;
+  try {
+    pathname = new URL(String(runtimeManifest?.url || '')).pathname;
+  } catch {
+    check(false, 'ffmpeg runtime 清单缺少有效 Release 下载地址');
+  }
+  const match = /^\/leijixu\/atoll-linkdown\/releases\/download\/([^/]+)\/[^/]+$/.exec(pathname);
+  check(match, 'ffmpeg runtime 清单缺少有效 Release 下载地址');
+  return match[1];
+}
+
+export function checkFfmpegNotices(notices, runtimeManifest) {
+  try {
+    validateRuntimeManifest(runtimeManifest);
+  } catch (error) {
+    check(false, `ffmpeg runtime 清单无效：${error.message}`);
+  }
+  const releaseTag = runtimeReleaseTag(runtimeManifest);
+  const text = String(notices || '');
+  const version = String(runtimeManifest?.ffmpegVersion || '');
+  check(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$/.test(version), `ffmpeg runtime 版本格式无效：${version}`);
+  const versionPattern = new RegExp(`(?:^|[^A-Za-z0-9._+-])${escapeRegExp(version)}(?=$|[^A-Za-z0-9._+-])`);
+  check(versionPattern.test(text), `THIRD_PARTY_NOTICES.md 未写明当前 FFmpeg 版本：${version}`);
+  const links = [...text.matchAll(/\[[^\]]*\]\((https:\/\/[^)\s]+)\)/g)].map(match => match[1]);
+  const base = 'https://github.com/leijixu/atoll-linkdown/releases';
+  const tagLink = new RegExp(`^${escapeRegExp(base)}/tag/${escapeRegExp(releaseTag)}/?$`);
+  check(links.some(link => tagLink.test(link)), `THIRD_PARTY_NOTICES.md 缺少当前 FFmpeg 源码 Release 入口：${base}/tag/${releaseTag}`);
+  const infoLink = new RegExp(`^${escapeRegExp(base)}/download/${escapeRegExp(releaseTag)}/ffmpeg-source-info\\.json$`);
+  check(links.some(link => infoLink.test(link)),
+    `THIRD_PARTY_NOTICES.md 未链接当前 FFmpeg 源码索引：${base}/download/${releaseTag}/ffmpeg-source-info.json`);
+}
+
+function checkNoticeLinks(files) {
+  const text = files.get('THIRD_PARTY_NOTICES.md').toString('utf8');
+  for (const [, target] of text.matchAll(/\]\((licenses\/[^)#?]+)\)/g)) {
+    check(files.has(target), `THIRD_PARTY_NOTICES.md 引用的许可证缺失：${target}`);
+  }
 }
 
 export function verifyArchive(bytes, {requireFfmpeg = true} = {}) {
-  const files = readArchive(bytes);
+  const files = readStrictZip(bytes, '插件归档');
   check(files.has('plugin.json'), '插件清单缺失');
   const manifest = JSON.parse(files.get('plugin.json').toString('utf8'));
   check(manifest.schema === 1 && manifest.hostApi === 1, '插件清单格式无效');
@@ -88,6 +115,12 @@ export function verifyArchive(bytes, {requireFfmpeg = true} = {}) {
     }
   }
   const required = [
+    'LICENSE',
+    'THIRD_PARTY_NOTICES.md',
+    'licenses/linkdown-gpl.txt',
+    'licenses/ffmpeg-gpl.txt',
+    'licenses/atoll-sdk.txt',
+    'licenses/yt-dlp.txt',
     'service/link-core.exe',
     'service/pan-engine.exe',
     'shared/dock.css',
@@ -99,16 +132,11 @@ export function verifyArchive(bytes, {requireFfmpeg = true} = {}) {
   for (const name of required) {
     check(files.has(name), `发行资源缺失：${name}`);
   }
+  checkNoticeLinks(files);
   const ffmpegFiles = [...files.keys()].filter(name => name.startsWith('service/ffmpeg/'));
   if (requireFfmpeg) {
-    const manifestBytes = files.get('plugins/linkdown/ffmpeg-runtime.json');
-    check(manifestBytes, '完整包缺少 ffmpeg runtime 清单');
-    let runtimeManifest;
-    try {
-      runtimeManifest = JSON.parse(manifestBytes.toString('utf8'));
-    } catch {
-      check(false, 'ffmpeg runtime 清单格式无效');
-    }
+    const runtimeManifest = readRuntimeManifest(files, '完整包');
+    checkFfmpegNotices(files.get('THIRD_PARTY_NOTICES.md').toString('utf8'), runtimeManifest);
     const expected = Object.keys(runtimeManifest.files || {}).sort();
     check(expected.length > 0, 'ffmpeg runtime 清单未声明文件');
     const actual = ffmpegFiles.map(name => name.slice('service/ffmpeg/'.length)).sort();
@@ -174,6 +202,8 @@ export async function verifyNpmCandidate({dist}) {
     'licenses/linkdown-gpl.txt', 'licenses/ffmpeg-gpl.txt', 'licenses/atoll-sdk.txt', 'licenses/yt-dlp.txt',
   ];
   for (const name of required) check(files.has(name), `npm 包缺少必需文件：${name}`);
+  checkFfmpegNotices(files.get('THIRD_PARTY_NOTICES.md').toString('utf8'), readRuntimeManifest(files, 'npm 包'));
+  checkNoticeLinks(files);
   const fileStem = npm.name.replace(/^@/, '').replace(/\//g, '-');
   check(match[2] === `${fileStem}-${manifest.version}.tgz`, 'npm 包文件名/版本与插件版本不一致');
   return {

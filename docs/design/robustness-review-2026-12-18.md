@@ -46,3 +46,13 @@
 - **打包校验器**：tar/zip 解析规则分散且偏宽松；`verify-release` 未解析 ZIP 中央目录；校验临时目录落在系统盘（C:）。
 - **APPDATA 覆盖**：`link_core.py` 设置 `APPDATA=--data-dir` 可能影响 firefox/opera 的浏览器 Cookie 读取，需真机验证后再改。
 - **前端次要**：轮询重建列表会丢焦点/滚动；`settings.js` 选择目录/保存 Cookie 会重置其他未保存编辑；部分死 CSS/未使用状态字段。
+
+## 后续收口状态（2026-12-19）
+
+以下四项随 `0.4.9` 发布（`0.4.8` 已完成项见各自发布记录）。
+
+- **发布合规**：`build-ffmpeg-runtime.mjs` 默认要求对应源码包与 HTTPS 直链并输出 `ffmpeg-source-info.json`，拒绝保留产物名冲突；`verify-release.mjs` 复用 runtime 清单校验，强制 `THIRD_PARTY_NOTICES.md` 写明当前 `ffmpegVersion`、链接同一 Release tag 的源码入口与 `ffmpeg-source-info.json`，完整包同时校验许可证文件与 notices 本地链接。
+- **完整包构建 / ffmpeg runtime / APPDATA 覆盖**：已在 `0.4.8` 完成，见 [`docs/releases/0.4.8.md`](../releases/0.4.8.md)。
+- **供应链 / 可复现**：`build-link-core.ps1` 与 `build-pan-engine.ps1` 增加 `-ExpectedCommit` 与上游干净工作树门禁，并用 `git archive` 从固定 commit 导出干净快照构建；Go 固定 `-buildvcs=false -mod=readonly`；link-core 每次新建干净 venv、强制 CPython 3.14 x64，并使用 `requirements-linkcore.lock.txt` 完整传递依赖与 `--require-hashes`。
+- **打包校验器**：tar/zip 共用严格路径校验（Windows 保留名、ADS、控制字符、尾点尾空格、大小写重复与路径冲突）；tar 校验严格八进制字段与 1024 字节零结束块；ZIP 校验 EOCD 与中央目录/本地文件头一致；`verify-release` 模块语法检查改走 stdin，不再写 C 盘临时目录。
+- **前端次要**：轮询重绘保留列表焦点与滚动位置，历史复制提示不被轮询覆盖；设置页选择目录、保存 Cookie 与分区保存只回填受影响字段；删除死样式和未使用 `state.busy`；全局暂停期间入队/重试保持暂停，`stop()` 等待历史与设置写盘完成。

@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {
   RUNTIME_SCHEMA,
   RuntimeInstallError,
@@ -12,6 +15,7 @@ import {
   validateRuntimeManifest,
 } from './ffmpeg-runtime.mjs';
 import {buildFfmpegRuntime, makeRuntimeTarGz} from '../../tools/build-ffmpeg-runtime.mjs';
+import {checkFfmpegNotices} from '../../tools/verify-release.mjs';
 
 const archiveUrl = 'https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/ffmpeg-N-129784-test-win64-gpl-shared.tar.gz';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -50,6 +54,146 @@ test('runtime builder is deterministic, verifies its archive and excludes ffplay
   assert.equal(one.manifest.files['ffmpeg.exe'].bytes, Buffer.byteLength('ffmpeg-test'));
   assert.deepEqual(Object.keys(one.manifest.files).sort(), ['LICENSE.txt', 'avcodec-1.dll', 'ffmpeg.exe', 'ffprobe.exe']);
   assert.equal(readRuntimeArchive(one.archive, one.manifest).get('ffmpeg.exe').toString(), 'ffmpeg-test');
+});
+
+test('runtime builder bundles and records the corresponding FFmpeg source archive', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-source-'));
+  t.after(() => fsp.rm(root, {recursive: true, force: true}));
+  const input = path.join(root, 'input');
+  await fsp.mkdir(input);
+  await fsp.writeFile(path.join(input, 'ffmpeg.exe'), 'ffmpeg-test');
+  await fsp.writeFile(path.join(input, 'ffprobe.exe'), 'ffprobe-test');
+  await fsp.writeFile(path.join(input, 'LICENSE.txt'), 'GPL test');
+  const sourceName = 'linkdown-ffmpeg-source-N-129784-test.tar.gz';
+  const sourceFile = path.join(root, sourceName);
+  const sourceBody = Buffer.from('ffmpeg-source-archive');
+  await fsp.writeFile(sourceFile, sourceBody);
+  const sourceUrl = `https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/${sourceName}`;
+  const built = buildFfmpegRuntime({
+    input,
+    out: path.join(root, 'out'),
+    version: 'N-129784-test',
+    url: archiveUrl,
+    source: sourceFile,
+    sourceUrl,
+    requireSource: true,
+  });
+  assert.equal(built.source.file, sourceName);
+  assert.equal(built.source.bytes, sourceBody.length);
+  assert.equal(built.source.sha256, hash(sourceBody));
+  assert.equal(built.source.url, sourceUrl);
+  assert.deepEqual(await fsp.readFile(path.join(built.dist, sourceName)), sourceBody);
+  assert.equal(await fsp.readFile(path.join(built.dist, `${sourceName}.sha256`), 'utf8'), `${hash(sourceBody)}  ${sourceName}\n`);
+  const info = JSON.parse(await fsp.readFile(path.join(built.dist, 'ffmpeg-source-info.json'), 'utf8'));
+  assert.deepEqual(info, built.source);
+  const record = JSON.parse(await fsp.readFile(path.join(root, 'out', 'runtime-build.json'), 'utf8'));
+  assert.deepEqual(record.source, built.source);
+});
+
+test('runtime builder rejects a missing or invalid FFmpeg source declaration', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-source-bad-'));
+  t.after(() => fsp.rm(root, {recursive: true, force: true}));
+  const input = path.join(root, 'input');
+  await fsp.mkdir(input);
+  await fsp.writeFile(path.join(input, 'ffmpeg.exe'), 'ffmpeg-test');
+  await fsp.writeFile(path.join(input, 'ffprobe.exe'), 'ffprobe-test');
+  await fsp.writeFile(path.join(input, 'LICENSE.txt'), 'GPL test');
+  const sourceName = 'ffmpeg-source-N-129784-test.tar.gz';
+  const sourceFile = path.join(root, sourceName);
+  await fsp.writeFile(sourceFile, 'ffmpeg-source-archive');
+  const base = {input, out: path.join(root, 'out'), version: 'N-129784-test', url: archiveUrl};
+  assert.throws(() => buildFfmpegRuntime({...base, requireSource: true}), /对应源码包/);
+  assert.throws(() => buildFfmpegRuntime({...base, source: sourceFile}), /--source-url/);
+  assert.throws(
+    () => buildFfmpegRuntime({...base, sourceUrl: `https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/${sourceName}`}),
+    /必须同时提供 --source/,
+  );
+  assert.throws(
+    () => buildFfmpegRuntime({...base, source: sourceFile, sourceUrl: `http://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/${sourceName}`}),
+    /HTTPS/,
+  );
+  assert.throws(
+    () => buildFfmpegRuntime({...base, source: sourceFile, sourceUrl: 'https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/other.tar.gz'}),
+    /文件名必须与源码包一致/,
+  );
+  assert.throws(
+    () => buildFfmpegRuntime({
+      ...base,
+      source: path.join(root, 'missing.tar.gz'),
+      sourceUrl: `https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/${sourceName}`,
+    }),
+    /缺少源码包/,
+  );
+  const badDir = path.join(root, 'bad-sources');
+  await fsp.mkdir(badDir);
+  for (const badName of [
+    'ffmpeg-N-129784-test-win64-gpl-shared.tar.gz',
+    'RUNTIME-MANIFEST.JSON',
+    'ffmpeg-source-info.json',
+    'FFMPEG-SOURCE-INFO.JSON',
+  ]) {
+    const badPath = path.join(badDir, badName);
+    await fsp.writeFile(badPath, 'bad');
+    assert.throws(
+      () => buildFfmpegRuntime({
+        ...base,
+        source: badPath,
+        sourceUrl: `https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/${badName}`,
+      }),
+      /文件名与 runtime 产物冲突/,
+    );
+  }
+});
+
+test('runtime builder CLI requires a source archive unless --allow-no-source is set', async t => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'atoll-ffmpeg-cli-'));
+  t.after(() => fsp.rm(root, {recursive: true, force: true}));
+  const input = path.join(root, 'input');
+  await fsp.mkdir(input);
+  await fsp.writeFile(path.join(input, 'ffmpeg.exe'), 'ffmpeg-test');
+  await fsp.writeFile(path.join(input, 'ffprobe.exe'), 'ffprobe-test');
+  await fsp.writeFile(path.join(input, 'LICENSE.txt'), 'GPL test');
+  const script = fileURLToPath(new URL('../../tools/build-ffmpeg-runtime.mjs', import.meta.url));
+  const base = [script, '--input', input, '--version', 'N-129784-test', '--url', archiveUrl];
+  const run = (out, extra = []) => spawnSync(process.execPath, [...base, '--out', path.join(root, out), ...extra], {encoding: 'utf8'});
+
+  const missing = run('out-missing');
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /对应源码包/);
+
+  const orphan = run('out-orphan', [
+    '--allow-no-source',
+    '--source-url',
+    'https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/ffmpeg-source-N-129784-test.tar.gz',
+  ]);
+  assert.notEqual(orphan.status, 0);
+  assert.match(orphan.stderr, /必须同时提供 --source/);
+
+  const allowed = run('out-allowed', ['--allow-no-source']);
+  assert.equal(allowed.status, 0, allowed.stderr);
+  const record = JSON.parse(await fsp.readFile(path.join(root, 'out-allowed', 'runtime-build.json'), 'utf8'));
+  assert.equal(record.source, null);
+});
+
+test('release notices must match the runtime FFmpeg version and source release', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('./ffmpeg-runtime.json', import.meta.url), 'utf8'));
+  const notices = fs.readFileSync(new URL('../../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8');
+  assert.doesNotThrow(() => checkFfmpegNotices(notices, manifest));
+  assert.throws(() => checkFfmpegNotices(notices.replace(manifest.ffmpegVersion, 'N-other'), manifest), /未写明当前 FFmpeg 版本/);
+  assert.throws(() => checkFfmpegNotices(notices.replace(manifest.ffmpegVersion, `${manifest.ffmpegVersion}-OLD`), manifest), /未写明当前 FFmpeg 版本/);
+  const tagLink = '[`v0.2.1` Release](https://github.com/leijixu/atoll-linkdown/releases/tag/v0.2.1)';
+  assert.ok(notices.includes(tagLink), 'notices 应包含 Release tag 链接');
+  assert.throws(() => checkFfmpegNotices(notices.replace(tagLink, '`v0.2.1` Release'), manifest), /缺少当前 FFmpeg 源码 Release 入口/);
+  assert.throws(
+    () => checkFfmpegNotices(notices.replace('releases/download/v0.2.1/ffmpeg-source-info.json', 'releases/download/v9.9.9/ffmpeg-source-info.json'), manifest),
+    /未链接当前 FFmpeg 源码索引/,
+  );
+  const infoLink = '[`ffmpeg-source-info.json`](https://github.com/leijixu/atoll-linkdown/releases/download/v0.2.1/ffmpeg-source-info.json)';
+  assert.ok(notices.includes(infoLink), 'notices 应包含 source-info 链接');
+  assert.throws(() => checkFfmpegNotices(notices.replace(infoLink, '`ffmpeg-source-info.json`'), manifest), /未链接当前 FFmpeg 源码索引/);
+  assert.throws(() => checkFfmpegNotices(notices, {...manifest, ffmpegVersion: ' '}), /清单无效/);
+  assert.throws(() => checkFfmpegNotices(notices, {...manifest, url: manifest.url.replace('https://github.com', 'http://github.com')}), /清单无效/);
+  assert.throws(() => checkFfmpegNotices(notices, {...manifest, url: manifest.url.replace('github.com', 'evil.example')}), /清单无效/);
 });
 
 test('installer downloads, checks SHA-256, installs atomically and avoids a second download', async t => {

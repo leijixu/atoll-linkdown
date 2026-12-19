@@ -926,6 +926,62 @@ test('全局暂停暂停所有进行中的下载，继续后重新启动', async
   }
 });
 
+test('全局暂停期间入队与重试保持暂停，继续后再调度', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-pause-enqueue-'));
+  const spawns = [];
+  const kills = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: (exe, args) => {
+        const child = makeChild();
+        child.kill = () => { kills.push(child); };
+        spawns.push({exe, args, child});
+        return child;
+      },
+    });
+    const queued = service.enqueueVideos({
+      items: [
+        {url: 'https://example.com/a.mp4', title: 'P1'},
+        {url: 'https://example.com/b.mp4', title: 'P2'},
+      ],
+      preferKind: 'audio',
+    });
+    await waitFor(() => spawns.length === 1, '第一集未启动');
+    service.cancel(queued.ids[1]);
+    const paused = service.pauseQueue();
+    assert.equal(paused.queuePaused, true);
+    assert.equal(kills.length, 1);
+
+    const added = service.enqueueVideos({
+      items: [{url: 'https://example.com/c.mp4', title: 'P3'}],
+      preferKind: 'audio',
+    });
+    assert.equal(added.queuePaused, true, '暂停期间入队不应自动恢复');
+    const retried = service.retryVideo(queued.ids[1]);
+    assert.equal(retried.queuePaused, true, '暂停期间重试不应自动恢复');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(spawns.length, 1, '暂停期间不应启动新任务');
+    const states = Object.fromEntries(service.view().videoQueue.map(task => [task.title, task.state]));
+    assert.equal(states.P1, 'paused');
+    assert.equal(states.P2, 'queued');
+    assert.equal(states.P3, 'queued');
+
+    const resumed = service.resumeQueue();
+    assert.equal(resumed.queuePaused, false);
+    for (let expected = 2; expected <= 4; expected += 1) {
+      await waitFor(() => spawns.length === expected, `恢复后第 ${expected - 1} 个任务未启动`);
+      finishChild(spawns[expected - 1].child, {ok: true, options: [], download: {ok: true}});
+    }
+    await waitFor(() => service.view().videoQueue.every(task => task.state === 'done'), '恢复队列未完成');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
 test('下载目录不可写时任务报错但不卡死队列', async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-baddir-'));
   const badDir = path.join(data, 'not-a-dir');

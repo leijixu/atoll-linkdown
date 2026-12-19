@@ -20,8 +20,8 @@ const state = {
   dialog: null,
   runtime: null,
   bili: {account: null, loggedIn: false, checked: false},
-  busy: false,
   actionError: '',
+  historyNotice: '',
   collectionBusy: false,
   shareBusy: false,
   queueBusy: false,
@@ -77,6 +77,43 @@ const errorTagHtml = task => {
 function error(message) {
   state.actionError = message || '';
   $('error').textContent = state.actionError || state.settings?.error || state.dialog?.error || '';
+}
+
+let historyNoticeTimer = null;
+
+function replaceEntries(id, html) {
+  const container = $(id);
+  if (!container) return;
+  const active = document.activeElement;
+  const focused = active && container.contains(active) ? active : null;
+  const focusKey = focused?.dataset?.focusKey || '';
+  const selectionStart = focusKey && typeof focused.selectionStart === 'number' ? focused.selectionStart : null;
+  const selectionEnd = focusKey && typeof focused.selectionEnd === 'number' ? focused.selectionEnd : null;
+  const scrollTop = container.scrollTop;
+  if (container.innerHTML !== html) container.innerHTML = html;
+  container.scrollTop = scrollTop;
+  if (focusKey) {
+    const target = [...container.querySelectorAll('[data-focus-key]')].find(node => node.dataset.focusKey === focusKey);
+    if (target) {
+      target.focus({preventScroll: true});
+      if (selectionStart !== null && typeof target.setSelectionRange === 'function') {
+        try {
+          target.setSelectionRange(selectionStart, selectionEnd);
+        } catch {}
+      }
+    }
+  }
+}
+
+function setHistoryNotice(message) {
+  state.historyNotice = message;
+  clearTimeout(historyNoticeTimer);
+  historyNoticeTimer = setTimeout(() => {
+    state.historyNotice = '';
+    historyNoticeTimer = null;
+    renderHistory();
+  }, 1500);
+  renderHistory();
 }
 
 function setStatus(message) {
@@ -159,10 +196,12 @@ function renderCollection() {
   $('collection-source-label').classList.toggle('hidden', sources.length <= 1);
   $('collection-source').classList.toggle('hidden', sources.length <= 1);
   if (sources.length > 1) {
-    $('collection-source').innerHTML = sources.map(source =>
+    const optionsHtml = sources.map(source =>
       `<option value="${esc(source.key || '')}">${esc(source.label || source.title || source.kind || source.key || '')}</option>`,
     ).join('');
-    $('collection-source').value = expand.source || sources[0]?.key || '';
+    if ($('collection-source').innerHTML !== optionsHtml) $('collection-source').innerHTML = optionsHtml;
+    const selected = expand.source || sources[0]?.key || '';
+    if ($('collection-source').value !== selected) $('collection-source').value = selected;
   }
   $('collection-back').classList.toggle('hidden', !state.collectionReturn);
   // 频道 Playlists 子页的条目是「播放列表」而不是视频：不直接下载，改为点「打开」进入该列表再选集。
@@ -170,17 +209,17 @@ function renderCollection() {
   $('collection-none').classList.toggle('hidden', nested);
   $('collection-download').classList.toggle('hidden', nested);
   if (nested) {
-    $('collection-entries').innerHTML = entries.map((entry, index) =>
-      `<div class="entry"><span>${esc(entry.title || entry.url)}</span><button type="button" data-open-playlist="${index}">打开</button></div>`,
-    ).join('') || '<p class="muted">这个频道没有可用的播放列表。</p>';
+    replaceEntries('collection-entries', entries.map((entry, index) =>
+      `<div class="entry"><span>${esc(entry.title || entry.url)}</span><button type="button" data-open-playlist="${index}" data-focus-key="open-playlist-${index}">打开</button></div>`,
+    ).join('') || '<p class="muted">这个频道没有可用的播放列表。</p>');
     $('collection-status').textContent = '选择一个播放列表打开后再选集下载。';
     return;
   }
-  $('collection-entries').innerHTML = entries.map((entry, index) => {
+  replaceEntries('collection-entries', entries.map((entry, index) => {
     const checked = state.collectionSelected.has(index) ? 'checked' : '';
     const current = index === Number(expand.current) ? ' current' : '';
-    return `<label class="entry${current}"><input type="checkbox" data-episode="${index}" ${checked}><span>${esc(entry.title || entry.url)}</span><small>${esc(formatDuration(entry.duration))}</small></label>`;
-  }).join('') || '<p class="muted">没有可选择的剧集。</p>';
+    return `<label class="entry${current}"><input type="checkbox" data-episode="${index}" data-focus-key="episode-${index}" ${checked}><span>${esc(entry.title || entry.url)}</span><small>${esc(formatDuration(entry.duration))}</small></label>`;
+  }).join('') || '<p class="muted">没有可选择的剧集。</p>');
   $('collection-status').textContent = `已选 ${state.collectionSelected.size} / ${entries.length} 集`;
 }
 
@@ -201,7 +240,7 @@ function renderQueue() {
   $('queue-count').textContent = `${done}/${queue.length} 完成`;
   $('queue-resume').classList.toggle('hidden', !state.queuePaused || !queue.some(task => ['queued', 'paused'].includes(task.state)));
   $('queue-pause-all').classList.toggle('hidden', !queue.some(task => ['starting', 'running'].includes(task.state)));
-  $('queue-entries').innerHTML = queue.map(task => {
+  replaceEntries('queue-entries', queue.map(task => {
     const download = task.result?.download;
     const live = task.progress || {};
     const total = Number(live.total) || Number(download?.total) || 0;
@@ -220,9 +259,9 @@ function renderQueue() {
     const label = task.state === 'queued' && state.queuePaused ? '待继续' : labels[task.state] || task.state;
     const stage = task.state === 'running' && live.stage ? live.stage : '';
     const actions = [
-      canPause ? `<button data-queue-action="pause" data-id="${task.id}">暂停</button>` : '',
-      canCancel ? `<button data-queue-action="cancel" data-id="${task.id}">取消</button>` : '',
-      canRetry ? `<button data-queue-action="retry" data-id="${task.id}">重试</button>` : '',
+      canPause ? `<button data-queue-action="pause" data-id="${task.id}" data-focus-key="queue-${task.id}-pause">暂停</button>` : '',
+      canCancel ? `<button data-queue-action="cancel" data-id="${task.id}" data-focus-key="queue-${task.id}-cancel">取消</button>` : '',
+      canRetry ? `<button data-queue-action="retry" data-id="${task.id}" data-focus-key="queue-${task.id}-retry">重试</button>` : '',
     ].join('');
     return `<div class="entry queue-entry">
       <span class="queue-title">${esc(task.title || task.url)}</span>
@@ -231,7 +270,7 @@ function renderQueue() {
       ${showProgress ? `<div class="progress"><i style="width:${pct}%"></i></div>` : ''}
       ${task.error ? `<p class="error">${errorTagHtml(task)}${esc(task.error)}</p>` : ''}
     </div>`;
-  }).join('');
+  }).join(''));
 }
 
 function renderHistory() {
@@ -243,23 +282,23 @@ function renderHistory() {
   const rows = state.historyFilter === 'all'
     ? all
     : all.filter(row => row.state === state.historyFilter);
-  $('history-count').textContent = `${rows.length}/${all.length} 条`;
-  $('history-entries').innerHTML = rows.map(row => {
+  $('history-count').textContent = state.historyNotice || `${rows.length}/${all.length} 条`;
+  replaceEntries('history-entries', rows.map(row => {
     const finished = row.finishedAt ? new Date(row.finishedAt).toLocaleString('zh-CN', {hour12: false}) : '';
     const size = bytes(row.bytes);
     return `<div class="entry history-entry">
-      <label class="history-select"><input type="checkbox" data-history-select="${esc(row.id)}"${state.historySelected.has(row.id) ? ' checked' : ''}><span class="queue-title">${esc(row.title || row.url)}</span></label>
+      <label class="history-select"><input type="checkbox" data-history-select="${esc(row.id)}" data-focus-key="history-select-${esc(row.id)}"${state.historySelected.has(row.id) ? ' checked' : ''}><span class="queue-title">${esc(row.title || row.url)}</span></label>
       <div class="queue-actions">
-        <button data-history-action="folder" data-id="${esc(row.id)}">打开目录</button>
-        ${row.filepath ? `<button data-history-action="file" data-id="${esc(row.id)}">打开文件</button>` : ''}
-        <button data-history-action="copy" data-id="${esc(row.id)}">复制链接</button>
-        <button data-history-action="retry" data-id="${esc(row.id)}">${row.state === 'error' ? '重试' : '重新下载'}</button>
-        <button data-history-action="delete" data-id="${esc(row.id)}">删除</button>
+        <button data-history-action="folder" data-id="${esc(row.id)}" data-focus-key="history-folder-${esc(row.id)}">打开目录</button>
+        ${row.filepath ? `<button data-history-action="file" data-id="${esc(row.id)}" data-focus-key="history-file-${esc(row.id)}">打开文件</button>` : ''}
+        <button data-history-action="copy" data-id="${esc(row.id)}" data-focus-key="history-copy-${esc(row.id)}">复制链接</button>
+        <button data-history-action="retry" data-id="${esc(row.id)}" data-focus-key="history-retry-${esc(row.id)}">${row.state === 'error' ? '重试' : '重新下载'}</button>
+        <button data-history-action="delete" data-id="${esc(row.id)}" data-focus-key="history-delete-${esc(row.id)}">删除</button>
       </div>
       <span class="queue-meta">${row.state === 'done' ? '完成' : '失败'}${size ? ` · ${size}` : ''}${finished ? ` · ${esc(finished)}` : ''}</span>
       ${row.error ? `<p class="error">${esc(row.error)}</p>` : ''}
     </div>`;
-  }).join('') || '<p class="muted">没有符合条件的记录。</p>';
+  }).join('') || '<p class="muted">没有符合条件的记录。</p>');
 }
 
 async function call(method, params = {}) {
@@ -287,20 +326,20 @@ function render() {
     const shares = state.detect.shares || [];
     const direct = state.detect.direct || [];
     const unknown = state.detect.unknown || [];
-    $('detect-result').innerHTML = [
+    replaceEntries('detect-result', [
       ...shares.map((row, index) =>
-        `<div class="entry"><span>${esc(row.providerName || row.provider)}</span><button data-share="${index}">打开分享</button></div>`),
+        `<div class="entry"><span>${esc(row.providerName || row.provider)}</span><button data-share="${index}" data-focus-key="share-${index}">打开分享</button></div>`),
       ...direct.map((url, index) =>
-        `<div class="entry"><span>${esc(url)}</span><button data-direct="${index}">解析视频</button></div>`),
+        `<div class="entry"><span>${esc(url)}</span><button data-direct="${index}" data-focus-key="direct-${index}">解析视频</button></div>`),
       ...unknown.map(url => `<div class="entry"><span>${esc(url)}</span><small>未识别</small></div>`),
-    ].join('') || '<p class="muted">没有识别到可下载链接。</p>';
+    ].join('') || '<p class="muted">没有识别到可下载链接。</p>');
   }
 
   if (state.share) {
     $('share-title').textContent = state.share.title || '';
-    $('share-entries').innerHTML = (state.share.entries || []).map((entry, index) =>
-      `<label class="entry"><input type="checkbox" data-entry="${index}" ${state.shareSelected.has(index) ? 'checked' : ''} ${entry.isDir ? 'disabled' : ''}><span>${esc(entry.path || entry.name)}</span><small>${entry.isDir ? '文件夹（首版不展开）' : bytes(entry.size)}</small></label>`,
-    ).join('') || '<p class="muted">分享里没有文件。</p>';
+    replaceEntries('share-entries', (state.share.entries || []).map((entry, index) =>
+      `<label class="entry"><input type="checkbox" data-entry="${index}" data-focus-key="share-entry-${index}" ${state.shareSelected.has(index) ? 'checked' : ''} ${entry.isDir ? 'disabled' : ''}><span>${esc(entry.path || entry.name)}</span><small>${entry.isDir ? '文件夹（首版不展开）' : bytes(entry.size)}</small></label>`,
+    ).join('') || '<p class="muted">分享里没有文件。</p>');
   }
 
   if (state.video?.result) {
@@ -316,11 +355,11 @@ function render() {
       loginHint.textContent = '';
       loginHint.classList.add('hidden');
     }
-    $('video-options').innerHTML = (state.video.result.options || []).map((option, index) => {
+    replaceEntries('video-options', (state.video.result.options || []).map((option, index) => {
       const need = option.needsFfmpeg === true || needs[index] === true;
       const checked = index === (Number.isInteger(state.videoQualityIndex) ? state.videoQualityIndex : 0) ? 'checked' : '';
-      return `<label class="option"><input type="radio" name="quality" value="${index}" data-needs="${need ? 1 : 0}" ${checked}><span>${esc(option.label)}</span>${need && !runtimeReady ? '<em class="hint">首次需下载合并组件</em>' : ''}<small>${bytes(option.size)}</small></label>`;
-    }).join('');
+      return `<label class="option"><input type="radio" name="quality" value="${index}" data-needs="${need ? 1 : 0}" data-focus-key="quality-${index}" ${checked}><span>${esc(option.label)}</span>${need && !runtimeReady ? '<em class="hint">首次需下载合并组件</em>' : ''}<small>${bytes(option.size)}</small></label>`;
+    }).join(''));
   }
 
   if (state.task) {
@@ -334,25 +373,27 @@ function render() {
       : total > 0
         ? Math.max(0, Math.min(100, Math.round(downloaded / total * 100)))
         : Math.max(0, Math.min(100, Math.round((Number(live.progress) || 0) * 100)));
-    $('task').innerHTML = `
+    replaceEntries('task', `
       <div class="task-line"><span>${esc(task.kind === 'video-download' ? '视频下载' : '视频解析')}</span><span>${esc(task.state)}</span></div>
       <div class="progress"><i style="width:${Math.max(0, Math.min(100, progress))}%"></i></div>
       <div class="task-line"><span>${esc(task.result?.download?.filepath || task.url)}</span><small>${percent(task)}</small></div>
       ${task.error ? `<p class="error">${errorTagHtml(task)}${esc(task.error)}</p>` : ''}
       ${task.ffmpeg?.fallback ? `<p class="error">${esc(task.ffmpeg.note)}</p>` : ''}
-      ${['running', 'starting'].includes(task.state) && task.id ? '<button id="cancel-task">取消</button>' : ''}
-      ${task.state === 'error' ? '<button id="retry-task">重试</button>' : ''}
+      ${['running', 'starting'].includes(task.state) && task.id ? '<button id="cancel-task" data-focus-key="cancel-task">取消</button>' : ''}
+      ${task.state === 'error' ? '<button id="retry-task" data-focus-key="retry-task">重试</button>' : ''}
       ${task.logs?.length ? `<pre>${esc(task.logs.join('\n'))}</pre>` : ''}
-    `;
-    $('cancel-task')?.addEventListener('click', () => cancelTask());
-    $('retry-task')?.addEventListener('click', () => retryTask());
+    `);
+    const cancel = $('cancel-task');
+    if (cancel) cancel.onclick = () => cancelTask();
+    const retry = $('retry-task');
+    if (retry) retry.onclick = () => retryTask();
   }
 
   if (state.panTasks.length) {
-    $('pan-tasks').innerHTML = state.panTasks.map(task => {
+    replaceEntries('pan-tasks', state.panTasks.map(task => {
       const pct = task.size > 0 ? Math.round(task.downloaded / task.size * 100) : 0;
       return `<div class="entry"><span>${esc(task.name)}</span><small>${esc(task.status)} ${pct}%</small></div>`;
-    }).join('');
+    }).join(''));
   }
 }
 
@@ -694,11 +735,9 @@ async function copyHistoryLink(id) {
     area.remove();
   }
   if (copied) {
-    $('history-count').textContent = '链接已复制';
-    setTimeout(() => renderHistory(), 1500);
+    setHistoryNotice('链接已复制');
   } else {
-    $('history-count').textContent = '复制失败，请手动复制';
-    setTimeout(() => renderHistory(), 1500);
+    setHistoryNotice('复制失败，请手动复制');
   }
 }
 

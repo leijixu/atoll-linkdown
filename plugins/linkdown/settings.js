@@ -33,6 +33,9 @@
     install: '安装',
     ready: '完成',
   };
+  const browserStatus = browser => browser
+    ? `已启用：从 ${browserLabels[browser] || browser} 读取 Cookie`
+    : '未启用，仅匿名解析';
 
   async function call(method, params = {}) {
     if (!window.Atoll?.call) throw Error('Atoll 页面桥不可用');
@@ -67,9 +70,7 @@
     $('fragment-threads').value = String(settings.fragmentThreads || 1);
     const browser = settings.cookieBrowser || '';
     $('cookie-browser').value = browser;
-    $('cookie-status').textContent = browser
-      ? `已启用：从 ${browserLabels[browser] || browser} 读取 Cookie`
-      : '未启用，仅匿名解析';
+    $('cookie-status').textContent = browserStatus(browser);
   }
 
   function renderRuntime() {
@@ -191,7 +192,7 @@
         const view = await call('linkdown.view');
         if (!view.dialog?.pending) {
           state.settings = view.settings || {};
-          renderSettings();
+          $('settings-download-dir').value = state.settings.downloadDir || '';
           return;
         }
       }
@@ -221,6 +222,7 @@
         subLangs: $('sub-langs').value,
       });
       state.settings = view.settings || {};
+      $('settings-download-dir').value = state.settings.downloadDir || '';
       status('settings-general-status', '已保存');
       setTimeout(() => status('settings-general-status', ''), 2000);
     } catch (reason) {
@@ -244,6 +246,9 @@
         fragmentThreads: Number($('fragment-threads').value),
       });
       state.settings = view.settings || {};
+      $('proxy').value = state.settings.proxy || '';
+      $('connections').value = String(state.settings.connections || 1);
+      $('fragment-threads').value = String(state.settings.fragmentThreads || 1);
       status('settings-advanced-status', '已保存');
       setTimeout(() => status('settings-advanced-status', ''), 2000);
     } catch (reason) {
@@ -259,7 +264,9 @@
     try {
       const view = await call('linkdown.setCookieBrowser', {browser: $('cookie-browser').value});
       state.settings = view.settings || {};
-      renderSettings();
+      const browser = state.settings.cookieBrowser || '';
+      $('cookie-browser').value = browser;
+      $('cookie-status').textContent = browserStatus(browser);
     } catch (reason) {
       error(reason.message);
     }

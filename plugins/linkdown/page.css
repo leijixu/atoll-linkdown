@@ -22,10 +22,6 @@ button { margin: 8px 8px 0 0; padding: 7px 12px; border: 1px solid var(--dock-li
 button.primary { background: var(--dock-accent, #2d6cdf); border-color: var(--dock-accent, #2d6cdf); color: #04122b; }
 button:disabled { opacity: .5; cursor: default; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.row.tight { flex-wrap: nowrap; gap: 8px; }
-.bili-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.bili-head h2 { margin-bottom: 4px; }
-.bili-head .muted { margin: 2px 0 0; }
 .path { margin-top: 8px; color: var(--dock-muted, #a1a1a6); font-size: 12px; word-break: break-all; }
 .error { min-height: 1.4em; margin: 8px 0 0; color: #ff6b7a; font-size: 12px; }
 .error-tag {
@@ -52,8 +48,6 @@ button:disabled { opacity: .5; cursor: default; }
 .collection-toolbar button { margin: 0; }
 .collection-entries { max-height: 260px; overflow: auto; }
 .entry.current { box-shadow: inset 2px 0 0 var(--dock-accent, #2d6cdf); }
-.list-shortcuts { margin-top: 4px; }
-.list-shortcuts .muted { margin: 0; }
 .list-hint { margin: 2px 0 0; }
 
 /* 输入区：主操作 / 下载目录 / 快捷入口 三段式，避免按钮堆叠换行 */

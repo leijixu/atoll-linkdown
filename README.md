@@ -1,6 +1,6 @@
 # Atoll Linkdown
 
-第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.4.8` npm 包，不是 Atoll 官方插件。
+第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.4.9` npm 包，不是 Atoll 官方插件。
 
 ## 上游与归属
 
@@ -38,11 +38,12 @@
 - `0.4.6`：记住上次清晰度；下载记录多选批量删除、队列批量重试/取消排队；队列支持 1–4 路并发与全局暂停/继续（默认并发 1，与旧串行一致）。发布 tarball `36,919,529 B`，SHA-256 `340ac5f4fd37fc3cf96e4fce428246026a119ddcff56490496d69e24c6cf079d`。
 - `0.4.7`：健壮性补丁——全量扫描后的 service / link_core / 前端 / 构建发布门禁加固（坏目录不卡死队列、全局暂停不冻结单条任务、重试写历史、顶层异常回 JSON、轮询不重置勾选/清晰度等）。发布 tarball `36,919,972 B`，SHA-256 `31c70ded11b668b05987aa69e46de40e9f5a0ccfe134895bd3eafecda1679e4d`。
 - `0.4.8`：修复 Firefox/Opera 浏览器 Cookie 读取（APPDATA）；ffmpeg runtime 增加 Content-Range 校验、有限重试、锁 token/心跳/过期接管与 450MB 空间预算；build-release/verify-release 按 ffmpeg 清单校验，build-ffmpeg 强制 SHA 并原子替换输出。发布 tarball `37,170,253 B`，SHA-256 `14c7b650637336b6aecc86e1b62d15932a9b5294b92ad9e11df5dc19913d00b4`。
+- `0.4.9`：发布合规与可复现补丁——FFmpeg 对应源码包生成/校验与 notices 强校验；构建脚本固定上游 commit、干净源码快照与每次新建 venv，link-core 使用完整传递依赖哈希锁；tar/zip 严格解析与宿主路径规则对齐；前端轮询保留焦点/滚动、设置局部回填，全局暂停期间入队/重试不再自动恢复。发布 tarball `37,170,626 B`，SHA-256 `8c6aed4da17a1bde35e4dd4823086056d71c1339002a0e5ee8cd7400cda64ff4`。
 - npm 候选包不包含 ffmpeg，只用于验证分发和安装链路。需要音视频合并、剪辑或转码的视频下载仍依赖后续的首装 runtime；方案见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
 隔离宿主验收使用 [`docs/testing/atoll-thirdparty-npm.md`](docs/testing/atoll-thirdparty-npm.md)，不要对真实 `.atoll` home 手工改配置。第三方插件没有官方 catalog 的自动更新保证。
 
-验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)、[`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)、[`docs/releases/0.2.8.md`](docs/releases/0.2.8.md)、[`docs/releases/0.2.9.md`](docs/releases/0.2.9.md)、[`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)、[`docs/releases/0.4.0.md`](docs/releases/0.4.0.md)、[`docs/releases/0.4.1.md`](docs/releases/0.4.1.md)、[`docs/releases/0.4.2.md`](docs/releases/0.4.2.md)、[`docs/releases/0.4.3.md`](docs/releases/0.4.3.md)、[`docs/releases/0.4.4.md`](docs/releases/0.4.4.md)、[`docs/releases/0.4.5.md`](docs/releases/0.4.5.md)、[`docs/releases/0.4.6.md`](docs/releases/0.4.6.md)、[`docs/releases/0.4.7.md`](docs/releases/0.4.7.md) 和 [`docs/releases/0.4.8.md`](docs/releases/0.4.8.md)。
+验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)、[`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)、[`docs/releases/0.2.8.md`](docs/releases/0.2.8.md)、[`docs/releases/0.2.9.md`](docs/releases/0.2.9.md)、[`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)、[`docs/releases/0.4.0.md`](docs/releases/0.4.0.md)、[`docs/releases/0.4.1.md`](docs/releases/0.4.1.md)、[`docs/releases/0.4.2.md`](docs/releases/0.4.2.md)、[`docs/releases/0.4.3.md`](docs/releases/0.4.3.md)、[`docs/releases/0.4.4.md`](docs/releases/0.4.4.md)、[`docs/releases/0.4.5.md`](docs/releases/0.4.5.md)、[`docs/releases/0.4.6.md`](docs/releases/0.4.6.md)、[`docs/releases/0.4.7.md`](docs/releases/0.4.7.md)、[`docs/releases/0.4.8.md`](docs/releases/0.4.8.md) 和 [`docs/releases/0.4.9.md`](docs/releases/0.4.9.md)。
 
 ffmpeg runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 查询、`linkdown.runtimeInstall` 后台安装任务和 `link-core --ffmpeg-dir` 已经实现。插件页会显示 runtime 状态、体积、下载进度和错误重试；不会在解析、Mega 或启动时自动下载。公共 runtime 资产和完整对应源码已在 `v0.2.1` 发布并完成公网下载验收。当前实现与测试入口见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
@@ -69,9 +70,9 @@ node tools\verify-release.mjs --dist G:\atoll-linkdown\.work\release\dist
 
 # 3. 无 ffmpeg 的 npm 候选包
 node tools\build-npm-candidate.mjs `
-  --out G:\atoll-linkdown\.work\candidates\v0.4.7 `
+  --out G:\atoll-linkdown\.work\candidates\v0.4.9 `
   --linkdown plugins\linkdown\service `
-  --version 0.4.7
+  --version 0.4.9
 ```
 
 完整包内包含 `linkdown.atoll-plugin`、`stable.json` 和 `SHA256SUMS.txt`。npm 候选包是 Atoll 第三方通道要求的 `package/plugin.json` 结构，并在打包后自动校验清单、摘要和“无 ffmpeg”约束。sidecar 二进制不进入 git。

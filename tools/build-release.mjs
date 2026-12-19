@@ -4,7 +4,20 @@ import {createHash} from 'node:crypto';
 import {deflateRawSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {crc32} from './crc32.mjs';
-import {copyDir, fail, hash, inventory, PLUGIN_ID as pluginId, PLUGIN_NAME as pluginName, root, stagePlugin, walkFiles} from './plugin-package.mjs';
+import {
+  assertArchivePath,
+  assertNoArchivePathCollisions,
+  assertUniqueArchivePath,
+  copyDir,
+  fail,
+  hash,
+  inventory,
+  PLUGIN_ID as pluginId,
+  PLUGIN_NAME as pluginName,
+  root,
+  stagePlugin,
+  walkFiles,
+} from './plugin-package.mjs';
 
 const pluginVersionDefault = '0.1.0';
 
@@ -34,15 +47,21 @@ function validateFfmpegDir(ffmpegDir) {
 
 function archive(directory) {
   const rows = [];
+  const seen = new Set();
   function walk(relative = '') {
     for (const item of fs.readdirSync(path.join(directory, relative), {withFileTypes: true}).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       const name = relative ? `${relative}/${item.name}` : item.name;
       if (item.isDirectory()) walk(name);
-      else if (item.isFile()) rows.push([name, fs.readFileSync(path.join(directory, name))]);
+      else if (item.isFile()) {
+        assertArchivePath(name, '插件包');
+        assertUniqueArchivePath(seen, name, '插件包');
+        rows.push([name, fs.readFileSync(path.join(directory, name))]);
+      }
       else fail('包内包含链接');
     }
   }
   walk();
+  assertNoArchivePathCollisions(new Map(rows), '插件包');
 
   const parts = [];
   const central = [];

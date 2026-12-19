@@ -24,7 +24,20 @@ const child = spawn(process.execPath, [path.join(args.root, 'plugins', 'linkdown
 let sequence = 0;
 const pending = new Map();
 createInterface({input: child.stdout}).on('line', line => {
-  const row = JSON.parse(line);
+  let row;
+  try {
+    row = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (row.id && row.method === 'host.storage.read') {
+    child.stdin.write(`${JSON.stringify({id: row.id, result: {value: null}})}\n`);
+    return;
+  }
+  if (row.id && row.method === 'host.storage.write') {
+    child.stdin.write(`${JSON.stringify({id: row.id, result: {ok: true}})}\n`);
+    return;
+  }
   if (row.id && pending.has(row.id)) {
     pending.get(row.id)(row);
     pending.delete(row.id);
