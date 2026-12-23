@@ -1,7 +1,13 @@
 const state = {
   detect: null,
   share: null,
-  shareSelected: new Set(),
+  shareStack: [],
+  shareSelected: new Map(),
+  shareEpoch: 0,
+  shareOpenBusy: false,
+  shareOpenAttempt: 0,
+  shareDirToken: 0,
+  panAlert: '',
   video: null,
   videoQualityIndex: 0,
   expand: null,
@@ -24,6 +30,7 @@ const state = {
   historyNotice: '',
   collectionBusy: false,
   shareBusy: false,
+  shareDirBusy: false,
   queueBusy: false,
   batchQualityInit: false,
   queueConcurrencyInit: false,
@@ -76,7 +83,7 @@ const errorTagHtml = task => {
 
 function error(message) {
   state.actionError = message || '';
-  $('error').textContent = state.actionError || state.settings?.error || state.dialog?.error || '';
+  $('error').textContent = state.actionError || state.panAlert || state.settings?.error || state.dialog?.error || '';
 }
 
 let historyNoticeTimer = null;
@@ -306,6 +313,65 @@ async function call(method, params = {}) {
   return window.Atoll.call(method, params);
 }
 
+const shareEntryKey = entry => String(entry?.id ?? entry?.path ?? entry?.name ?? '');
+
+function filterShareEntries(entries) {
+  const folderPrefixes = entries
+    .filter(entry => entry.isDir && entry.path)
+    .map(entry => `${String(entry.path).replace(/\/+$/, '')}/`);
+  const seen = new Set();
+  return entries.filter(entry => {
+    const path = String(entry.path || entry.name || '');
+    if (folderPrefixes.some(prefix => path.startsWith(prefix))) return false;
+    const key = shareEntryKey(entry);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function currentShareDir() {
+  return state.shareStack[state.shareStack.length - 1] || null;
+}
+
+function renderShare() {
+  const share = state.share;
+  $('share-card').classList.toggle('hidden', !share);
+  if (!share) return;
+  $('share-title').textContent = share.title || share.providerName || '';
+  const note = String(share.downloadNote || '').trim();
+  $('share-note').textContent = note;
+  $('share-note').classList.toggle('hidden', !note);
+  $('share-login').classList.toggle('hidden', !/登录/.test(note));
+  const stack = state.shareStack || [];
+  const current = currentShareDir();
+  const entries = Array.isArray(current?.entries) ? current.entries : (Array.isArray(share.entries) ? share.entries : []);
+  $('share-nav').classList.toggle('hidden', stack.length <= 1);
+  $('share-back').classList.toggle('hidden', stack.length <= 1);
+  $('share-back').disabled = state.shareDirBusy;
+  $('share-path').textContent = stack.map(seg => seg.name || '根目录').join(' / ');
+  $('share-selected-count').textContent = state.shareBusy
+    ? '正在添加下载任务…'
+    : state.shareDirBusy
+      ? '正在读取文件夹…'
+      : state.shareSelected.size
+        ? `已选 ${state.shareSelected.size} 项`
+        : '';
+  $('share-download').disabled = state.shareBusy || state.shareDirBusy || state.shareSelected.size === 0;
+  replaceEntries('share-entries', entries.map((entry, index) => {
+    const key = shareEntryKey(entry);
+    const checked = state.shareSelected.has(key) ? ' checked' : '';
+    const isDir = entry.isDir === true;
+    const name = entry.name || entry.path || '';
+    return `<div class="entry share-entry">
+      <input type="checkbox" data-entry="${index}" data-focus-key="share-entry-${esc(key)}"${checked} aria-label="选择 ${esc(name)}">
+      <span class="queue-title">${esc(name)}</span>
+      ${isDir ? `<button type="button" data-share-open="${index}" data-focus-key="share-open-${esc(key)}">打开</button>` : ''}
+      <small>${isDir ? '文件夹（勾选则下载全部）' : bytes(entry.size)}</small>
+    </div>`;
+  }).join('') || `<p class="muted">${state.shareDirBusy ? '正在读取文件夹…' : '这个文件夹是空的。'}</p>`);
+}
+
 function render() {
   $('state').textContent = ['starting', 'running'].includes(state.task?.state) ? '运行中' : '就绪';
   $('download-dir').textContent = state.settings?.downloadDir || '';
@@ -316,12 +382,13 @@ function render() {
   const parseDoneInCollection = state.expand && state.task?.kind === 'video-parse' && state.task?.state === 'done';
   $('task-card').classList.toggle('hidden', !state.task || taskInQueue || parseDoneInCollection);
   $('pan-card').classList.toggle('hidden', !state.panTasks.length);
-  $('error').textContent = state.actionError || state.settings?.error || state.dialog?.error || '';
+  $('error').textContent = state.actionError || state.panAlert || state.settings?.error || state.dialog?.error || '';
   setActionsBusy(!!state.task && (state.task.state === 'starting' || state.task.state === 'running'));
   renderRuntime();
   renderCollection();
   renderQueue();
   renderHistory();
+  renderShare();
   if (state.detect) {
     const shares = state.detect.shares || [];
     const direct = state.detect.direct || [];
@@ -333,13 +400,6 @@ function render() {
         `<div class="entry"><span>${esc(url)}</span><button data-direct="${index}" data-focus-key="direct-${index}">解析视频</button></div>`),
       ...unknown.map(url => `<div class="entry"><span>${esc(url)}</span><small>未识别</small></div>`),
     ].join('') || '<p class="muted">没有识别到可下载链接。</p>');
-  }
-
-  if (state.share) {
-    $('share-title').textContent = state.share.title || '';
-    replaceEntries('share-entries', (state.share.entries || []).map((entry, index) =>
-      `<label class="entry"><input type="checkbox" data-entry="${index}" data-focus-key="share-entry-${index}" ${state.shareSelected.has(index) ? 'checked' : ''} ${entry.isDir ? 'disabled' : ''}><span>${esc(entry.path || entry.name)}</span><small>${entry.isDir ? '文件夹（首版不展开）' : bytes(entry.size)}</small></label>`,
-    ).join('') || '<p class="muted">分享里没有文件。</p>');
   }
 
   if (state.video?.result) {
@@ -392,7 +452,7 @@ function render() {
   if (state.panTasks.length) {
     replaceEntries('pan-tasks', state.panTasks.map(task => {
       const pct = task.size > 0 ? Math.round(task.downloaded / task.size * 100) : 0;
-      return `<div class="entry"><span>${esc(task.name)}</span><small>${esc(task.status)} ${pct}%</small></div>`;
+      return `<div class="entry"><span>${esc(task.name)}</span><small>${esc(task.status)} ${pct}%${task.error ? ` · ${esc(task.error)}` : ''}</small></div>`;
     }).join(''));
   }
 }
@@ -400,6 +460,7 @@ function render() {
 async function refresh() {
   const view = await call('linkdown.view');
   state.settings = view.settings;
+  state.panAlert = view.panAlert || '';
   if (!state.batchQualityInit && state.settings) {
     if (state.settings.batchQuality) $('batch-quality').value = state.settings.batchQuality;
     state.batchQualityInit = true;
@@ -494,11 +555,24 @@ async function detect() {
   }
   setActionsBusy(true);
   setStatus('识别中…');
+  state.shareOpenAttempt += 1;
+  state.shareOpenBusy = false;
   try {
     state.detect = await call('linkdown.detect', {text});
+    if (state.share?.sessionId) call('linkdown.closeShare', {sessionId: state.share.sessionId}).catch(() => {});
+    state.shareEpoch += 1;
+    state.shareDirToken += 1;
+    state.shareDirBusy = false;
     state.share = null;
+    state.shareStack = [];
+    state.shareSelected = new Map();
     const count = (state.detect?.shares?.length || 0) + (state.detect?.direct?.length || 0);
-    setStatus(count ? `识别到 ${count} 个可下载链接` : '未识别到链接，可直接点「解析视频」试试');
+    const unsupported = Array.isArray(state.detect?.unsupported) ? state.detect.unsupported : [];
+    setStatus(count
+      ? `识别到 ${count} 个可下载链接`
+      : unsupported.length
+        ? `暂不支持该网盘：${[...new Set(unsupported)].join('、')}`
+        : '未识别到链接，可直接点「解析视频」试试');
     render();
   } catch (reason) {
     setStatus('');
@@ -508,17 +582,91 @@ async function detect() {
   }
 }
 
+function applyOpenedShare(row) {
+  const previous = state.share?.sessionId;
+  state.shareEpoch += 1;
+  state.shareDirToken += 1;
+  state.share = row;
+  state.shareStack = [{id: '', name: '根目录', entries: Array.isArray(row.entries) ? row.entries : []}];
+  state.shareSelected = new Map();
+  state.shareDirBusy = false;
+  if (previous && previous !== row.sessionId) call('linkdown.closeShare', {sessionId: previous}).catch(() => {});
+  render();
+}
+
+async function openShareRequest(link, pwd, allowPrompt) {
+  if (state.shareOpenBusy) return;
+  error('');
+  const attempt = ++state.shareOpenAttempt;
+  state.shareOpenBusy = true;
+  try {
+    const row = await call('linkdown.openShare', {link, pwd});
+    if (state.shareOpenAttempt !== attempt) return;
+    if (row.needPassword || row.wrongPassword) {
+      const label = row.passwordLabel || '提取码';
+      if (allowPrompt) {
+        state.shareOpenBusy = false;
+        const entered = window.prompt(`${label}${row.wrongPassword ? '错误，请重新输入' : '（链接未包含）'}`, '');
+        if (entered && entered.trim()) return openShareRequest(link, entered.trim(), false);
+      }
+      error(row.wrongPassword ? `${label}错误，请检查链接或分享文案后重试` : `需要${label}，请把提取码一起粘贴或放在链接后面`);
+      return;
+    }
+    applyOpenedShare(row);
+  } catch (reason) {
+    if (state.shareOpenAttempt === attempt) error(reason.message);
+  } finally {
+    if (state.shareOpenAttempt === attempt) state.shareOpenBusy = false;
+  }
+}
+
 async function openShare(index) {
   const link = state.detect?.shares?.[index];
   if (!link) return;
+  const pwd = link.pwd || '';
+  return openShareRequest(link, pwd, true);
+}
+
+async function openShareDir(index) {
+  const current = currentShareDir();
+  const entry = current?.entries?.[index];
+  if (!state.share?.sessionId || !entry?.isDir || state.shareDirBusy) return;
+  const epoch = state.shareEpoch;
+  const sessionId = state.share.sessionId;
+  const depth = state.shareStack.length;
+  const token = ++state.shareDirToken;
   error('');
+  state.shareDirBusy = true;
+  renderShare();
   try {
-    state.share = await call('linkdown.openShare', {link, pwd: link.pwd || ''});
-    state.shareSelected = new Set();
+    const entries = await call('linkdown.listShareDir', {sessionId, dirId: entry.id});
+    if (state.shareEpoch !== epoch || state.share?.sessionId !== sessionId || state.shareStack.length !== depth) return;
+    state.shareStack.push({
+      id: entry.id,
+      name: entry.name || '文件夹',
+      entries: Array.isArray(entries) ? entries : [],
+    });
     render();
   } catch (reason) {
-    error(reason.message);
+    if (state.shareEpoch === epoch && state.share?.sessionId === sessionId) error(reason.message);
+  } finally {
+    if (state.shareDirToken === token) {
+      state.shareDirBusy = false;
+      if (state.share) renderShare();
+    }
   }
+}
+
+async function refreshShareNote() {
+  if (!state.share?.sessionId) return;
+  const epoch = state.shareEpoch;
+  const sessionId = state.share.sessionId;
+  try {
+    const row = await call('linkdown.shareDownloadNote', {sessionId});
+    if (state.shareEpoch !== epoch || state.share?.sessionId !== sessionId) return;
+    state.share = {...state.share, downloadNote: String(row?.note ?? '')};
+    renderShare();
+  } catch {}
 }
 
 async function startVideo(url, download = false, optionIndex = null, needsFfmpeg = false, keepCollectionReturn = false) {
@@ -564,28 +712,42 @@ async function startVideo(url, download = false, optionIndex = null, needsFfmpeg
 }
 
 async function downloadShare() {
-  if (!state.share || state.shareBusy) return;
-  const entries = [...state.shareSelected]
-    .map(index => (state.share.entries || [])[index])
-    .filter(entry => entry && !entry.isDir);
-  if (!entries.length) return error('请选择至少一个文件');
+  if (!state.share || state.shareBusy || state.shareDirBusy) return;
+  const entries = filterShareEntries([...state.shareSelected.values()]);
+  if (!entries.length) return error('请选择至少一个文件或文件夹');
+  const epoch = state.shareEpoch;
+  const sessionId = state.share.sessionId;
+  error('');
   state.shareBusy = true;
-  $('share-download').disabled = true;
+  renderShare();
   try {
-    await call('linkdown.addShareTasks', {
-      sessionId: state.share.sessionId,
+    const result = await call('linkdown.addShareTasks', {
+      sessionId,
       entries,
       saveDir: state.settings?.downloadDir || '',
     });
-    state.panTasks = await call('linkdown.tasks');
-    state.shareSelected = new Set();
+    if (state.shareEpoch !== epoch || state.share?.sessionId !== sessionId) return;
+    const errors = Array.isArray(result?.errors) ? result.errors : [];
+    const added = Array.isArray(result?.added) ? result.added : [];
+    let panTasks = state.panTasks;
+    try {
+      panTasks = await call('linkdown.tasks');
+    } catch {}
+    if (state.shareEpoch !== epoch || state.share?.sessionId !== sessionId) return;
+    state.panTasks = panTasks;
+    if (added.length) state.shareSelected = new Map();
+    if (errors.length) {
+      error(`${added.length ? `已加入 ${added.length} 项；` : ''}${errors.slice(0, 3).join('；')}`);
+    } else if (!added.length) {
+      error('没有可下载的文件（文件夹可能是空的）');
+    }
     render();
     poll();
   } catch (reason) {
-    error(reason.message);
+    if (state.shareEpoch === epoch && state.share?.sessionId === sessionId) error(reason.message);
   } finally {
     state.shareBusy = false;
-    $('share-download').disabled = false;
+    if (state.share) renderShare();
   }
 }
 
@@ -843,9 +1005,31 @@ $('share-download').onclick = downloadShare;
 $('share-entries').onchange = event => {
   const box = event.target.closest?.('input[data-entry]');
   if (!box) return;
-  const index = Number(box.dataset.entry);
-  if (box.checked) state.shareSelected.add(index);
-  else state.shareSelected.delete(index);
+  const entry = currentShareDir()?.entries?.[Number(box.dataset.entry)];
+  if (!entry) return;
+  const key = shareEntryKey(entry);
+  if (box.checked) state.shareSelected.set(key, entry);
+  else state.shareSelected.delete(key);
+  renderShare();
+};
+$('share-entries').onclick = event => {
+  const button = event.target.closest?.('button[data-share-open]');
+  if (!button) return;
+  openShareDir(Number(button.dataset.shareOpen));
+};
+$('share-back').onclick = () => {
+  if (state.shareDirBusy || state.shareStack.length <= 1) return;
+  state.shareStack.pop();
+  error('');
+  render();
+};
+$('share-login').onclick = () => {
+  const provider = state.share?.provider === 'quark' ? 'quark' : 'baidu';
+  $('open-settings').click();
+  setTimeout(() => {
+    const target = $(`cloud-${provider}-status`) || $('cloud-baidu-status');
+    target?.scrollIntoView({block: 'start'});
+  }, 50);
 };
 $('video-options').onchange = event => {
   const radio = event.target.closest?.('input[name="quality"]');
@@ -1069,6 +1253,7 @@ $('detect-result').onclick = event => {
 
 window.addEventListener('linkdown:settings-changed', () => {
   state.bili.checked = false;
+  void refreshShareNote();
   refresh().then(() => poll()).catch(reason => error(reason.message));
 });
 

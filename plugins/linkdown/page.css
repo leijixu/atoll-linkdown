@@ -48,6 +48,12 @@ button:disabled { opacity: .5; cursor: default; }
 .collection-toolbar button { margin: 0; }
 .collection-entries { max-height: 260px; overflow: auto; }
 .entry.current { box-shadow: inset 2px 0 0 var(--dock-accent, #2d6cdf); }
+.share-actions { margin-top: 8px; gap: 8px; }
+.share-actions button { margin: 0; }
+.share-entry { display: flex; align-items: center; gap: 8px; }
+.share-entry .queue-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-entry button { flex: none; margin: 0; padding: 4px 10px; }
+.share-entry small { margin-left: 0; flex: none; }
 .list-hint { margin: 2px 0 0; }
 
 /* 输入区：主操作 / 下载目录 / 快捷入口 三段式，避免按钮堆叠换行 */
@@ -121,6 +127,11 @@ button:disabled { opacity: .5; cursor: default; }
   border-radius: 12px;
   background: #fff;
 }
+.cloud-account { display: grid; gap: 4px; margin-top: 8px; }
+.cloud-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cloud-head strong { font-size: 13px; }
+.cloud-qr-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 8px; }
+.cloud-qr { display: block; width: 180px; height: 180px; margin: 0; padding: 8px; border-radius: 12px; background: #fff; }
 #bili-qr-cancel { margin: 0; }
 #cookie-controls {
   display: flex;

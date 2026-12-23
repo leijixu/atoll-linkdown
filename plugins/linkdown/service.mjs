@@ -19,6 +19,79 @@ const QUEUE_CONCURRENCY = {min: 1, max: 4};
 const TASK_CACHE_LIMIT = 200;
 const PROXY_SCHEMES = new Set(['http:', 'https:', 'socks5:', 'socks5h:']);
 const MAX_PROXY = 500;
+const CLOUD_PROVIDERS = new Set(['baidu', 'quark']);
+const SHARE_PROVIDERS = new Set(['mega', 'baidu', 'quark']);
+const SHARE_CALL_TIMEOUT_MS = 18000;
+
+function linkdownError(message) {
+  const text = String(message ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 200) || '操作失败';
+  const error = Error(text);
+  error.code = 'LINKDOWN_FAILED';
+  return error;
+}
+
+function normalizeCloudProvider(value) {
+  const provider = String(value ?? '').trim().toLowerCase();
+  if (!CLOUD_PROVIDERS.has(provider)) throw linkdownError('不支持的网盘');
+  return provider;
+}
+
+function publicCloudAccount(row) {
+  const provider = String(row?.provider || '');
+  if (!CLOUD_PROVIDERS.has(provider)) return null;
+  return {
+    provider,
+    providerName: String(row?.providerName || ''),
+    loggedIn: row?.loggedIn === true,
+    uid: String(row?.uid || ''),
+    nickname: String(row?.nickname || ''),
+    vip: String(row?.vip || ''),
+    isVip: row?.isVip === true,
+    canLogin: row?.canLogin === true,
+    note: String(row?.note || ''),
+  };
+}
+
+function cleanShareEntries(entries) {
+  if (!Array.isArray(entries) || !entries.length) throw linkdownError('请选择要下载的文件或文件夹');
+  if (entries.length > 500) throw linkdownError('一次最多选择 500 项');
+  const cleaned = entries.map(entry => {
+    if (!entry || typeof entry !== 'object') throw linkdownError('分享条目无效');
+    const id = String(entry.id ?? '').trim();
+    const name = String(entry.name ?? '').trim();
+    if (!id || !name) throw linkdownError('分享条目无效');
+    const isDir = entry.isDir === true;
+    const size = Number(entry.size);
+    return {
+      id: id.slice(0, 500),
+      name: name.slice(0, 300),
+      isDir,
+      size: Number.isFinite(size) ? size : (isDir ? -1 : 0),
+      path: String(entry.path || name).slice(0, 1000),
+      modTime: Number.isFinite(Number(entry.modTime)) ? Number(entry.modTime) : 0,
+    };
+  });
+  const folderPrefixes = cleaned
+    .filter(entry => entry.isDir && entry.path)
+    .map(entry => `${entry.path.replace(/\/+$/, '')}/`);
+  const seen = new Set();
+  const result = [];
+  for (const entry of cleaned) {
+    if (folderPrefixes.some(prefix => entry.path.startsWith(prefix))) continue;
+    if (seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    result.push(entry);
+  }
+  if (!result.length) throw linkdownError('请选择要下载的文件或文件夹');
+  return result;
+}
+
+function emptyCloudLogin(overrides = {}) {
+  return {
+    provider: '', state: 'idle', qrId: '', image: '', hint: '', status: '', message: '',
+    account: null, error: '', startedAt: '', finishedAt: '', ...overrides,
+  };
+}
 
 export function validateUrl(value) {
   if (typeof value !== 'string') throw Error('链接必须是文本');
@@ -278,6 +351,7 @@ function createPanEngine({exe, dataDirectory, downloadDirectory, spawnImpl = spa
   let ready = null;
   let nextId = 0;
   let started = false;
+  let eventListener = null;
   const pending = new Map();
   const events = [];
 
@@ -315,6 +389,9 @@ function createPanEngine({exe, dataDirectory, downloadDirectory, spawnImpl = spa
       if (row.event) {
         events.push(row);
         if (events.length > 100) events.shift();
+        try {
+          eventListener?.(row);
+        } catch {}
         return;
       }
       if (row.id && pending.has(row.id)) {
@@ -335,9 +412,10 @@ function createPanEngine({exe, dataDirectory, downloadDirectory, spawnImpl = spa
     return ready;
   }
 
-  function call(method, params = {}, timeoutMs = 15000) {
+  function call(method, params = {}, timeoutMs = 15000, onId = null) {
     if (!child || child.exitCode !== null) return Promise.reject(Error('网盘引擎未运行'));
     const id = ++nextId;
+    if (typeof onId === 'function') onId(id);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(id);
@@ -358,6 +436,15 @@ function createPanEngine({exe, dataDirectory, downloadDirectory, spawnImpl = spa
     });
   }
 
+  function cancel(id) {
+    if (!id || !child || child.exitCode !== null) return;
+    call('cancel', {request: id}, 5000).catch(() => {});
+  }
+
+  function onEvent(listener) {
+    eventListener = typeof listener === 'function' ? listener : null;
+  }
+
   async function stop() {
     if (!child || child.exitCode !== null) return;
     await call('shutdown', {}, 3000).catch(() => {});
@@ -371,6 +458,8 @@ function createPanEngine({exe, dataDirectory, downloadDirectory, spawnImpl = spa
   return {
     start,
     call,
+    cancel,
+    onEvent,
     stop,
     get pid() {
       return child?.pid ?? null;
@@ -391,6 +480,7 @@ export function createLinkdownService({
   fetchImpl = globalThis.fetch,
   now = Date.now,
   runtimeWaitMs = RUNTIME_WAIT_MS,
+  cloudLoginPollMs = 1200,
   openFolderImpl = spawn,
   openFileImpl = spawn,
 }) {
@@ -425,6 +515,32 @@ export function createLinkdownService({
     downloadDirectory: path.join(dataRoot, 'pan-downloads'),
     spawnImpl,
   });
+  let panAlert = '';
+  async function cancelPendingCaptchas() {
+    try {
+      const pending = await panCall('pendingCaptchas', {}, 5000);
+      for (const row of Array.isArray(pending) ? pending : []) {
+        if (row?.id) await panCall('cancelCaptcha', {id: row.id}, 5000).catch(() => {});
+      }
+    } catch {}
+  }
+  pan.onEvent(event => {
+    if (event?.event !== 'captcha') return;
+    panAlert = '网盘操作需要验证码，当前版本暂不支持在页面内完成验证码；相关任务已取消，请稍后重试或在浏览器中打开链接';
+    void cancelPendingCaptchas();
+  });
+  async function panCall(method, params = {}, timeoutMs = 15000, onId = null) {
+    let requestId = 0;
+    try {
+      return await pan.call(method, params, timeoutMs, id => {
+        requestId = id;
+        if (typeof onId === 'function') onId(id);
+      });
+    } catch (error) {
+      if (requestId && /调用超时/.test(error?.message || '')) pan.cancel(requestId);
+      throw linkdownError(error?.message || '网盘引擎操作失败');
+    }
+  }
   const tasks = new Map();
   let latestTask = null;
   const runningTasks = new Set();
@@ -467,6 +583,11 @@ export function createLinkdownService({
   let biliLoginChild = null;
   let biliLoginTimer = null;
   let biliAccountCache = {at: 0, loggedIn: false, account: null};
+  let cloudLogin = emptyCloudLogin();
+  let cloudLoginToken = 0;
+  let cloudStartRequestId = 0;
+  let cloudPollRequestId = 0;
+  let cloudPollPromise = null;
 
   async function readSettings() {
     try {
@@ -925,6 +1046,7 @@ export function createLinkdownService({
   function view() {
     return {
       state: panInfo ? 'ready' : 'starting',
+      panAlert,
       pan: {...panInfo, pid: pan.pid, events: pan.events.slice(-5)},
       settings: {
         downloadDir: settings.downloadDir,
@@ -1033,27 +1155,203 @@ export function createLinkdownService({
     }
   }
 
-  function detect(text) {
-    if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return Promise.reject(Error('链接文本无效'));
-    return pan.call('detect', {text});
+  async function detect(text) {
+    if (typeof text !== 'string' || !text.trim() || text.length > MAX_TEXT) return Promise.reject(linkdownError('链接文本无效'));
+    panAlert = '';
+    const result = await panCall('detect', {text});
+    const shares = Array.isArray(result?.shares) ? result.shares : [];
+    const supported = shares.filter(row => SHARE_PROVIDERS.has(String(row?.provider || '').toLowerCase()));
+    const unsupported = shares
+      .filter(row => !SHARE_PROVIDERS.has(String(row?.provider || '').toLowerCase()))
+      .map(row => String(row?.providerName || row?.provider || '不支持的网盘'));
+    return {...result, shares: supported, unsupported};
   }
 
-  function openShare(link, pwd = '') {
-    if (!link || typeof link !== 'object' || !link.provider || !link.url) return Promise.reject(Error('分享链接无效'));
-    return pan.call('openShare', {link, pwd: String(pwd ?? '')}, 15000);
-  }
-
-  function addShareTasks(sessionId, entries, saveDir = '') {
-    if (typeof sessionId !== 'string' || !sessionId || !Array.isArray(entries) || !entries.length) {
-      return Promise.reject(Error('请选择要下载的文件'));
+  async function openShare(link, pwd = '') {
+    if (!link || typeof link !== 'object' || !link.provider || !link.url) throw linkdownError('分享链接无效');
+    if (!SHARE_PROVIDERS.has(String(link.provider).trim().toLowerCase())) {
+      throw linkdownError(`暂不支持该网盘：${link.providerName || link.provider}`);
     }
+    panAlert = '';
+    return panCall('openShare', {link, pwd: String(pwd ?? '')}, SHARE_CALL_TIMEOUT_MS);
+  }
+
+  async function listShareDir(sessionId, dirId = '') {
+    const sid = String(sessionId ?? '').trim();
+    if (!sid) throw linkdownError('分享会话无效');
+    panAlert = '';
+    const entries = await panCall('listDir', {sessionId: sid, dirId: String(dirId ?? '')}, SHARE_CALL_TIMEOUT_MS);
+    return Array.isArray(entries) ? entries : [];
+  }
+
+  async function shareDownloadNote(sessionId) {
+    const sid = String(sessionId ?? '').trim();
+    if (!sid) throw linkdownError('分享会话无效');
+    const note = await panCall('downloadNote', {sessionId: sid}, 15000);
+    return {note: String(note ?? '')};
+  }
+
+  function closeShare(sessionId) {
+    const sid = String(sessionId ?? '').trim();
+    if (!sid) return {closed: false};
+    pan.call('closeShare', {sessionId: sid}, 5000).catch(() => {});
+    return {closed: true};
+  }
+
+  async function addShareTasks(sessionId, entries, saveDir = '') {
+    const sid = String(sessionId ?? '').trim();
+    if (!sid) throw linkdownError('分享会话无效');
+    const cleaned = cleanShareEntries(entries);
+    panAlert = '';
     const target = path.resolve(String(saveDir || settings.downloadDir));
     fs.mkdirSync(target, {recursive: true});
-    return pan.call('addShareTasks', {sessionId, entries, saveDir: target}, 30000);
+    const result = await panCall('addShareTasks', {sessionId: sid, entries: cleaned, saveDir: target}, SHARE_CALL_TIMEOUT_MS);
+    return {
+      added: Array.isArray(result?.added) ? result.added : [],
+      errors: Array.isArray(result?.errors) ? result.errors.map(String) : [],
+    };
   }
 
   function listTasks() {
-    return pan.call('listTasks');
+    return panCall('listTasks');
+  }
+
+  function cloudLoginStatus() {
+    const {qrId, ...rest} = cloudLogin;
+    return {...rest};
+  }
+
+  async function cloudAccounts() {
+    const rows = await panCall('accounts');
+    return (Array.isArray(rows) ? rows : []).map(publicCloudAccount).filter(Boolean);
+  }
+
+  function cancelCloudRequests() {
+    const startId = cloudStartRequestId;
+    const pollId = cloudPollRequestId;
+    cloudStartRequestId = 0;
+    cloudPollRequestId = 0;
+    if (startId) pan.cancel(startId);
+    if (pollId) pan.cancel(pollId);
+  }
+
+  async function runCloudLoginStart(provider, token) {
+    let requestId = 0;
+    try {
+      const qr = await panCall('startQR', {provider}, 30000, id => {
+        requestId = id;
+        cloudStartRequestId = id;
+      });
+      if (cloudStartRequestId === requestId) cloudStartRequestId = 0;
+      if (cloudLoginToken !== token) return;
+      const rawImage = String(qr?.image || '');
+      if (!qr?.id || !rawImage) throw linkdownError('网盘登录二维码生成失败');
+      cloudLogin = {
+        ...cloudLogin,
+        state: 'running',
+        qrId: String(qr.id),
+        image: rawImage.startsWith('data:') ? rawImage : `data:image/png;base64,${rawImage}`,
+        hint: String(qr.hint || ''),
+        status: 'waiting',
+        error: '',
+      };
+      const poll = runCloudLoginPoll(provider, cloudLogin.qrId, token);
+      cloudPollPromise = poll;
+      void poll.catch(() => {}).finally(() => {
+        if (cloudPollPromise === poll) cloudPollPromise = null;
+      });
+    } catch (error) {
+      if (cloudStartRequestId === requestId) {
+        cloudStartRequestId = 0;
+        if (requestId) pan.cancel(requestId);
+      }
+      if (cloudLoginToken !== token) return;
+      cloudLogin = {...cloudLogin, state: 'error', qrId: '', image: '', hint: '', error: error.message || '生成登录二维码失败', finishedAt: new Date().toISOString()};
+    }
+  }
+
+  async function runCloudLoginPoll(provider, qrId, token) {
+    while (cloudLoginToken === token && cloudLogin.qrId === qrId) {
+      let result;
+      let requestId = 0;
+      try {
+        result = await panCall('pollQR', {provider, qrId}, 60000, id => {
+          requestId = id;
+          cloudPollRequestId = id;
+        });
+      } catch (error) {
+        if (cloudPollRequestId === requestId) {
+          cloudPollRequestId = 0;
+          if (requestId) pan.cancel(requestId);
+        }
+        if (cloudLoginToken !== token) return;
+        cloudLogin = {...cloudLogin, state: 'error', qrId: '', image: '', hint: '', error: error.message || '登录状态查询失败', finishedAt: new Date().toISOString()};
+        return;
+      }
+      if (cloudPollRequestId === requestId) cloudPollRequestId = 0;
+      if (cloudLoginToken !== token || cloudLogin.qrId !== qrId) return;
+      const stateValue = String(result?.state || 'waiting');
+      if (stateValue === 'waiting' || stateValue === 'scanned') {
+        cloudLogin = {...cloudLogin, state: 'running', status: stateValue};
+        await new Promise(resolve => setTimeout(resolve, Math.max(0, Number(cloudLoginPollMs) || 0)));
+        continue;
+      }
+      if (stateValue === 'confirmed') {
+        const cleanAccount = result?.account?.provider === provider ? publicCloudAccount(result.account) : null;
+        cloudLogin = {
+          ...cloudLogin,
+          state: 'success',
+          status: 'confirmed',
+          qrId: '',
+          image: '',
+          hint: '',
+          account: cleanAccount,
+          error: '',
+          finishedAt: new Date().toISOString(),
+        };
+        return;
+      }
+      if (stateValue === 'expired') {
+        cloudLogin = {...cloudLogin, state: 'expired', status: 'expired', qrId: '', image: '', hint: '', error: '二维码已过期，请重新点击扫码登录', finishedAt: new Date().toISOString()};
+        return;
+      }
+      if (stateValue === 'rejected') {
+        cloudLogin = {...cloudLogin, state: 'error', status: 'rejected', qrId: '', image: '', hint: '', error: '已在手机端取消登录', finishedAt: new Date().toISOString()};
+        return;
+      }
+      cloudLogin = {...cloudLogin, state: 'error', status: stateValue, qrId: '', image: '', hint: '', error: `未知的登录状态：${stateValue}`, finishedAt: new Date().toISOString()};
+      return;
+    }
+  }
+
+  function startCloudLogin(provider) {
+    const id = normalizeCloudProvider(provider);
+    cancelCloudRequests();
+    const token = ++cloudLoginToken;
+    cloudLogin = emptyCloudLogin({provider: id, state: 'starting', startedAt: new Date().toISOString()});
+    void runCloudLoginStart(id, token);
+    return cloudLoginStatus();
+  }
+
+  function cancelCloudLogin() {
+    cancelCloudRequests();
+    cloudLoginToken += 1;
+    cloudLogin = emptyCloudLogin();
+    return cloudLoginStatus();
+  }
+
+  async function logoutCloud(provider) {
+    const id = normalizeCloudProvider(provider);
+    let pendingPoll = null;
+    if (cloudLogin.provider === id) {
+      cancelCloudRequests();
+      cloudLoginToken += 1;
+      cloudLogin = emptyCloudLogin({provider: id});
+      pendingPoll = cloudPollPromise;
+    }
+    if (pendingPoll) await pendingPoll.catch(() => {});
+    await panCall('logout', {provider: id});
+    return cloudAccounts();
   }
 
   function chooseFolder() {
@@ -1476,6 +1774,9 @@ export function createLinkdownService({
   }
 
   async function stop() {
+    cancelCloudRequests();
+    cloudLoginToken += 1;
+    cloudLogin = emptyCloudLogin();
     if (biliLoginChild) biliLoginChild.kill();
     cleanupBiliLogin();
     persistQueue();
@@ -1527,8 +1828,16 @@ export function createLinkdownService({
     startRuntimeInstall,
     detect,
     openShare,
+    listShareDir,
+    shareDownloadNote,
+    closeShare,
     addShareTasks,
     listTasks,
+    cloudAccounts,
+    cloudLoginStatus,
+    startCloudLogin,
+    cancelCloudLogin,
+    logoutCloud,
     chooseFolder,
     updateSettings,
     setCookieBrowser,

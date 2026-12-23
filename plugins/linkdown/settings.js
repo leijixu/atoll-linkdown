@@ -3,9 +3,13 @@
     settings: null,
     runtime: null,
     bili: {login: {state: 'idle'}, account: null, loggedIn: false, checked: false},
+    cloud: {accounts: {}, login: {state: 'idle'}, queryError: ''},
     busy: false,
     settingsReady: false,
   };
+  let settingsOpen = false;
+  let openGeneration = 0;
+  let polling = null;
 
   const $ = id => document.getElementById(id);
   const bytes = value => {
@@ -36,6 +40,12 @@
   const browserStatus = browser => browser
     ? `已启用：从 ${browserLabels[browser] || browser} 读取 Cookie`
     : '未启用，仅匿名解析';
+  const cloudProviders = ['baidu', 'quark'];
+  const cloudLabels = {baidu: '百度网盘', quark: '夸克网盘'};
+  const cloudDefaultNotes = {
+    baidu: '用百度网盘 App 扫码登录（首页右上角“相机”）。',
+    quark: '用夸克 App 扫码登录（首页右上角“扫一扫”）；下载时会临时转存到你的网盘，下完自动删除。',
+  };
 
   async function call(method, params = {}) {
     if (!window.Atoll?.call) throw Error('Atoll 页面桥不可用');
@@ -133,10 +143,54 @@
     $('bili-logout').classList.toggle('hidden', running || !(bili.loggedIn || login.state === 'success'));
   }
 
+  function renderCloud() {
+    const login = state.cloud.login || {state: 'idle'};
+    $('cloud-query-error').textContent = state.cloud.queryError || '';
+    for (const provider of cloudProviders) {
+      const prefix = `cloud-${provider}`;
+      const account = state.cloud.accounts[provider] || null;
+      const active = login.provider === provider;
+      const running = active && ['starting', 'running'].includes(login.state);
+      const success = active && login.state === 'success';
+      const loggedIn = account?.loggedIn === true || (success && !!login.account);
+      const qrWrap = $(`${prefix}-qr-wrap`);
+      const qr = $(`${prefix}-qr`);
+      qrWrap.classList.toggle('hidden', !running);
+      if (running && login.image) {
+        qr.src = login.image;
+        qr.classList.remove('hidden');
+      } else {
+        qr.classList.add('hidden');
+        qr.removeAttribute('src');
+      }
+      if (running) {
+        $(`${prefix}-qr-hint`).textContent = login.status === 'scanned'
+          ? '已扫码，请在手机上确认'
+          : (login.hint || `请用${cloudLabels[provider]} App 扫码`);
+      }
+      let text = '未登录';
+      if (running) text = login.state === 'starting' ? '正在生成二维码…' : '扫码登录中…';
+      else if (success && login.account) {
+        text = `已登录：${login.account.nickname || cloudLabels[provider]}${login.account.vip ? `（${login.account.vip}）` : ''}`;
+      } else if (account?.loggedIn) {
+        text = `已登录：${account.nickname || cloudLabels[provider]}${account.vip ? `（${account.vip}）` : ''}`;
+      } else if (active && ['error', 'expired'].includes(login.state)) {
+        text = login.error || '登录失败';
+      }
+      $(`${prefix}-status`).textContent = text;
+      $(`${prefix}-note`).textContent = account?.note || cloudDefaultNotes[provider];
+      $(`${prefix}-error`).textContent = active && ['error', 'expired'].includes(login.state) ? (login.error || '') : '';
+      $(`${prefix}-login`).classList.toggle('hidden', running);
+      $(`${prefix}-login`).textContent = loggedIn ? '重新扫码' : '扫码登录';
+      $(`${prefix}-logout`).classList.toggle('hidden', running || !loggedIn);
+    }
+  }
+
   function render() {
     $('settings-state').textContent = state.busy ? '保存中' : '就绪';
     renderRuntime();
     renderBili();
+    renderCloud();
   }
 
   async function refresh() {
@@ -162,24 +216,57 @@
       } catch {}
       state.bili.checked = true;
     }
+    try {
+      const rows = await call('linkdown.cloudAccounts');
+      state.cloud.accounts = Object.fromEntries((Array.isArray(rows) ? rows : []).map(row => [row.provider, row]));
+      state.cloud.queryError = '';
+    } catch (reason) {
+      state.cloud.queryError = reason?.message || '网盘账号状态读取失败';
+    }
+    try {
+      const login = await call('linkdown.cloudLoginStatus');
+      applyCloudLogin(login);
+    } catch (reason) {
+      state.cloud.queryError = state.cloud.queryError || reason?.message || '网盘登录状态读取失败';
+      if (['running', 'starting'].includes(state.cloud.login?.state)) {
+        state.cloud.login = {...state.cloud.login, state: 'error', error: state.cloud.queryError};
+      }
+    }
     if (!state.settingsReady) {
       renderSettings();
       state.settingsReady = true;
     }
-    render();
+    if (settingsOpen) render();
   }
 
-  let polling = null;
+  function applyCloudLogin(login) {
+    state.cloud.login = login || {state: 'idle'};
+    const account = state.cloud.login.account;
+    if (state.cloud.login.state === 'success' && account) {
+      const provider = account.provider || state.cloud.login.provider;
+      if (provider) {
+        state.cloud.accounts = {
+          ...state.cloud.accounts,
+          [provider]: {...(state.cloud.accounts[provider] || {}), ...account, loggedIn: true},
+        };
+      }
+    }
+  }
+
   function poll() {
     clearTimeout(polling);
+    const generation = openGeneration;
     polling = setTimeout(async () => {
+      if (!settingsOpen || generation !== openGeneration) return;
       try {
         await refresh();
       } catch (reason) {
         error(reason.message);
       }
+      if (!settingsOpen || generation !== openGeneration) return;
       if (state.runtime?.installation?.state === 'running'
-        || state.bili.login?.state === 'running' || state.bili.login?.state === 'starting') poll();
+        || state.bili.login?.state === 'running' || state.bili.login?.state === 'starting'
+        || state.cloud.login?.state === 'running' || state.cloud.login?.state === 'starting') poll();
     }, 1200);
   }
 
@@ -306,6 +393,45 @@
     }
   }
 
+  async function startCloudLogin(provider) {
+    error('');
+    state.cloud.login = {provider, state: 'starting'};
+    renderCloud();
+    try {
+      const login = await call('linkdown.cloudLoginStart', {provider});
+      state.cloud.queryError = '';
+      applyCloudLogin(login);
+      renderCloud();
+      if (['starting', 'running'].includes(state.cloud.login.state)) poll();
+    } catch (reason) {
+      state.cloud.login = {provider, state: 'error', error: reason.message || '登录失败'};
+      renderCloud();
+      error(reason.message);
+    }
+  }
+
+  async function cancelCloudLogin() {
+    error('');
+    try {
+      applyCloudLogin(await call('linkdown.cloudLoginCancel'));
+      renderCloud();
+    } catch (reason) {
+      error(reason.message);
+    }
+  }
+
+  async function logoutCloud(provider) {
+    error('');
+    try {
+      const rows = await call('linkdown.cloudLogout', {provider});
+      state.cloud.accounts = Object.fromEntries((Array.isArray(rows) ? rows : []).map(row => [row.provider, row]));
+      if (state.cloud.login?.provider === provider) state.cloud.login = {state: 'idle'};
+      renderCloud();
+    } catch (reason) {
+      error(reason.message);
+    }
+  }
+
   async function installRuntime() {
     const runtime = state.runtime;
     if (!runtime?.assetId) return;
@@ -325,13 +451,19 @@
   function open() {
     $('main-view').classList.add('hidden');
     $('settings-view').classList.remove('hidden');
+    settingsOpen = true;
+    const generation = ++openGeneration;
     state.settingsReady = false;
     state.bili.checked = false;
     window.scrollTo(0, 0);
-    refresh().then(() => poll()).catch(reason => error(reason.message));
+    refresh().then(() => {
+      if (settingsOpen && generation === openGeneration) poll();
+    }).catch(reason => error(reason.message));
   }
 
   async function close() {
+    settingsOpen = false;
+    openGeneration += 1;
     clearTimeout(polling);
     polling = null;
     if (state.bili.login?.state === 'running' || state.bili.login?.state === 'starting') {
@@ -340,6 +472,10 @@
         renderBili();
       } catch {}
     }
+    try {
+      applyCloudLogin(await call('linkdown.cloudLoginCancel'));
+      renderCloud();
+    } catch {}
     $('settings-view').classList.add('hidden');
     $('main-view').classList.remove('hidden');
     window.scrollTo(0, 0);
@@ -354,6 +490,12 @@
   $('bili-login').onclick = startBiliLogin;
   $('bili-logout').onclick = logoutBili;
   $('bili-qr-cancel').onclick = cancelBiliLogin;
+  $('cloud-baidu-login').onclick = () => startCloudLogin('baidu');
+  $('cloud-baidu-logout').onclick = () => logoutCloud('baidu');
+  $('cloud-baidu-cancel').onclick = cancelCloudLogin;
+  $('cloud-quark-login').onclick = () => startCloudLogin('quark');
+  $('cloud-quark-logout').onclick = () => logoutCloud('quark');
+  $('cloud-quark-cancel').onclick = cancelCloudLogin;
   $('settings-runtime-install').onclick = installRuntime;
   $('burn-danmaku').onchange = () => {
     if ($('burn-danmaku').checked) $('save-danmaku').checked = true;

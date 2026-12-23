@@ -101,8 +101,17 @@
       <section id="share-card" class="card hidden">
         <h2>网盘分享</h2>
         <p id="share-title" class="muted"></p>
+        <p id="share-note" class="status hidden" role="status"></p>
+        <div id="share-nav" class="collection-toolbar hidden">
+          <button id="share-back" class="hidden">← 返回上级</button>
+          <span id="share-path" class="muted"></span>
+        </div>
         <div id="share-entries" class="entries"></div>
-        <button id="share-download" class="primary">下载选中文件</button>
+        <div class="row share-actions">
+          <button id="share-download" class="primary">下载选中</button>
+          <button id="share-login" class="hidden">去设置登录网盘</button>
+          <span id="share-selected-count" class="muted"></span>
+        </div>
       </section>
 
       <section id="video-card" class="card hidden">
@@ -248,6 +257,50 @@
           <button id="cookie-save">保存</button>
         </div>
         <p id="cookie-status" class="muted"></p>
+      </section>
+
+      <section class="card settings-card">
+        <h2>网盘账号</h2>
+        <p class="muted">百度网盘、夸克网盘分享下载需要登录；扫码后凭证只保存在本机，不会上传。Mega 公开分享不需要登录。</p>
+
+        <div class="cloud-account" data-provider="baidu">
+          <div class="cloud-head">
+            <strong>百度网盘</strong>
+            <span id="cloud-baidu-status" class="muted">读取中…</span>
+          </div>
+          <div class="row">
+            <button id="cloud-baidu-login" class="primary">扫码登录</button>
+            <button id="cloud-baidu-logout" class="hidden">退出登录</button>
+          </div>
+          <p id="cloud-baidu-note" class="muted"></p>
+          <div id="cloud-baidu-qr-wrap" class="cloud-qr-wrap hidden">
+            <p id="cloud-baidu-qr-hint" class="muted">请用百度网盘 App 扫码</p>
+            <img id="cloud-baidu-qr" class="cloud-qr" alt="百度网盘登录二维码">
+            <button id="cloud-baidu-cancel">关闭二维码</button>
+          </div>
+          <p id="cloud-baidu-error" class="error" role="alert"></p>
+        </div>
+
+        <hr class="settings-divider">
+
+        <div class="cloud-account" data-provider="quark">
+          <div class="cloud-head">
+            <strong>夸克网盘</strong>
+            <span id="cloud-quark-status" class="muted">读取中…</span>
+          </div>
+          <div class="row">
+            <button id="cloud-quark-login" class="primary">扫码登录</button>
+            <button id="cloud-quark-logout" class="hidden">退出登录</button>
+          </div>
+          <p id="cloud-quark-note" class="muted"></p>
+          <div id="cloud-quark-qr-wrap" class="cloud-qr-wrap hidden">
+            <p id="cloud-quark-qr-hint" class="muted">请用夸克 App 扫码</p>
+            <img id="cloud-quark-qr" class="cloud-qr" alt="夸克网盘登录二维码">
+            <button id="cloud-quark-cancel">关闭二维码</button>
+          </div>
+          <p id="cloud-quark-error" class="error" role="alert"></p>
+        </div>
+        <p id="cloud-query-error" class="error" role="alert"></p>
       </section>
 
       <section class="card settings-card">

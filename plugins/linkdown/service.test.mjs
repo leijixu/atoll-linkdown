@@ -378,6 +378,44 @@ function finishChild(child, payload, code = 0) {
   child.emit('exit', code);
 }
 
+function makePanChild(handler) {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.stdin = {
+    write(line) {
+      const message = JSON.parse(line);
+      if (message.method === 'shutdown') {
+        child.stdout.write(JSON.stringify({id: message.id, result: {}}) + '\n');
+        setTimeout(() => {
+          if (child.exitCode === null) {
+            child.exitCode = 0;
+            child.emit('exit', 0);
+          }
+        }, 5);
+        return;
+      }
+      Promise.resolve()
+        .then(() => handler(message))
+        .then(result => {
+          if (child.exitCode === null) child.stdout.write(JSON.stringify({id: message.id, result: result ?? null}) + '\n');
+        })
+        .catch(error => {
+          if (child.exitCode === null) child.stdout.write(JSON.stringify({id: message.id, error: error?.message || String(error)}) + '\n');
+        });
+    },
+  };
+  child.kill = () => {
+    if (child.exitCode === null) {
+      child.exitCode = 0;
+      child.emit('exit', 0);
+    }
+  };
+  setImmediate(() => child.stdout.write(JSON.stringify({event: 'ready', data: {version: 'test'}}) + '\n'));
+  return child;
+}
+
 async function waitFor(check, message = '等待条件超时', timeoutMs = 1000) {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
@@ -1058,6 +1096,460 @@ test('link-core 同时带 error 与 message 时优先用 error 字段', async ()
     finishChild(child, {ok: false, error: '顶层错误', message: '底层消息'}, 1);
     await waitFor(() => service.view().task?.state === 'error', '任务未进入错误态');
     assert.equal(service.view().task.error, '顶层错误');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('百度/夸克网盘账号与扫码登录轮询', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-cloud-'));
+  let baiduLoggedIn = false;
+  let loginPolls = 0;
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      cloudLoginPollMs: 5,
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'accounts') {
+          return [
+            {provider: 'pan123', providerName: '123云盘', loggedIn: false},
+            {provider: 'baidu', providerName: '百度网盘', loggedIn: baiduLoggedIn, nickname: baiduLoggedIn ? '百度测试用户' : '', vip: '', note: '用百度网盘 App 扫码登录'},
+            {provider: 'quark', providerName: '夸克网盘', loggedIn: false, note: '用夸克 App 扫码登录'},
+            {provider: 'mega', providerName: 'Mega', loggedIn: false},
+          ];
+        }
+        if (message.method === 'startQR') {
+          return {id: `${message.params.provider}-qr`, image: 'data:image/png;base64,QQ==', hint: `请用 ${message.params.provider} 扫码`};
+        }
+        if (message.method === 'pollQR') {
+          loginPolls += 1;
+          if (loginPolls === 1) return {state: 'waiting'};
+          if (loginPolls === 2) return {state: 'scanned'};
+          baiduLoggedIn = true;
+          return {state: 'confirmed', account: {provider: 'baidu', providerName: '百度网盘', loggedIn: true, nickname: '百度测试用户', cookies: {BDUSS: 'secret'}, token: 'secret'}};
+        }
+        if (message.method === 'logout') {
+          baiduLoggedIn = false;
+          return null;
+        }
+        return null;
+      }),
+    });
+    await service.start();
+    const accounts = await service.cloudAccounts();
+    assert.deepEqual(accounts.map(row => row.provider), ['baidu', 'quark']);
+    assert.equal(accounts[0].loggedIn, false);
+
+    const started = service.startCloudLogin('baidu');
+    assert.equal(started.state, 'starting');
+    await waitFor(() => service.cloudLoginStatus().state === 'running', '二维码未生成');
+    assert.equal(service.cloudLoginStatus().image, 'data:image/png;base64,QQ==');
+    await waitFor(() => service.cloudLoginStatus().state === 'success', '扫码登录未完成');
+    assert.equal(service.cloudLoginStatus().account.nickname, '百度测试用户');
+    assert.equal('cookies' in service.cloudLoginStatus().account, false);
+    assert.equal('token' in service.cloudLoginStatus().account, false);
+    assert.equal((await service.cloudAccounts())[0].loggedIn, true);
+    assert.throws(() => service.startCloudLogin('mega'), /不支持的网盘/);
+
+    const loggedOut = await service.logoutCloud('baidu');
+    assert.equal(loggedOut[0].loggedIn, false);
+    assert.equal(service.cloudLoginStatus().state, 'idle');
+    await service.stop();
+    assert.deepEqual(service.cloudLoginStatus(), {
+      provider: '', state: 'idle', image: '', hint: '', status: '', message: '', account: null,
+      error: '', startedAt: '', finishedAt: '',
+    });
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('网盘扫码登录可取消并停止后台轮询', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-cloud-cancel-'));
+  let polls = 0;
+  let pollDeferred = null;
+  let pollRequest = 0;
+  const cancelRequests = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      cloudLoginPollMs: 5,
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'startQR') return {id: 'qr-cancel', image: 'raw-base64', hint: '请扫码'};
+        if (message.method === 'pollQR') {
+          polls += 1;
+          return new Promise((resolve, reject) => {
+            pollRequest = message.id;
+            pollDeferred = {resolve, reject};
+          });
+        }
+        if (message.method === 'cancel') {
+          cancelRequests.push(message.params.request);
+          if (message.params.request === pollRequest && pollDeferred) {
+            const deferred = pollDeferred;
+            pollDeferred = null;
+            deferred.reject(Error('已取消'));
+          }
+          return null;
+        }
+        return null;
+      }),
+    });
+    await service.start();
+    const started = service.startCloudLogin('quark');
+    assert.equal(started.state, 'starting');
+    await waitFor(() => service.cloudLoginStatus().state === 'running', '二维码未生成');
+    assert.equal(service.cloudLoginStatus().image, 'data:image/png;base64,raw-base64');
+    await waitFor(() => polls >= 1, '未开始轮询');
+    const canceled = service.cancelCloudLogin();
+    assert.equal(canceled.state, 'idle');
+    await waitFor(() => cancelRequests.includes(pollRequest), '取消应通知 pan-engine cancel');
+    const seen = polls;
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(polls, seen, '取消后不应继续轮询');
+    assert.equal(service.cloudLoginStatus().state, 'idle');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('网盘二维码生成期间取消不会启动轮询', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-cloud-delay-'));
+  let startRequest = 0;
+  let rejectStart = null;
+  let polls = 0;
+  const cancelRequests = [];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      cloudLoginPollMs: 5,
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'startQR') {
+          return new Promise((resolve, reject) => {
+            startRequest = message.id;
+            rejectStart = reject;
+          });
+        }
+        if (message.method === 'cancel') {
+          cancelRequests.push(message.params.request);
+          if (rejectStart) {
+            const reject = rejectStart;
+            rejectStart = null;
+            reject(Error('已取消'));
+          }
+          return null;
+        }
+        if (message.method === 'pollQR') {
+          polls += 1;
+          return {state: 'waiting'};
+        }
+        return null;
+      }),
+    });
+    await service.start();
+    const started = service.startCloudLogin('baidu');
+    assert.equal(started.state, 'starting');
+    await waitFor(() => startRequest > 0, 'startQR 未发出');
+    const canceled = service.cancelCloudLogin();
+    assert.equal(canceled.state, 'idle');
+    await waitFor(() => cancelRequests.includes(startRequest), '取消应通知 pan-engine cancel');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(polls, 0, '取消后不应开始轮询');
+    assert.equal(service.cloudLoginStatus().state, 'idle');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('退出登录等待旧长轮询结束且旧结果不覆盖状态', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-cloud-race-'));
+  let loggedIn = false;
+  const order = [];
+  let pollDeferred = null;
+  let pollRequest = 0;
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      cloudLoginPollMs: 5,
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'accounts') {
+          return [{provider: 'baidu', providerName: '百度网盘', loggedIn, nickname: loggedIn ? '迟到账号' : '', note: ''}];
+        }
+        if (message.method === 'startQR') return {id: 'qr-race', image: 'AA', hint: '请扫码'};
+        if (message.method === 'pollQR') {
+          return new Promise((resolve, reject) => {
+            pollDeferred = {resolve, reject};
+            pollRequest = message.id;
+          });
+        }
+        if (message.method === 'cancel') {
+          order.push(`cancel:${message.params.request}`);
+          return null;
+        }
+        if (message.method === 'logout') {
+          order.push('logout');
+          loggedIn = false;
+          return null;
+        }
+        return null;
+      }),
+    });
+    await service.start();
+    service.startCloudLogin('baidu');
+    await waitFor(() => service.cloudLoginStatus().state === 'running', '二维码未生成');
+    await waitFor(() => pollDeferred !== null, '未发起轮询');
+    const logoutPromise = service.logoutCloud('baidu');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.deepEqual(order, [`cancel:${pollRequest}`], '应先取消旧轮询');
+    loggedIn = true;
+    const deferred = pollDeferred;
+    pollDeferred = null;
+    deferred.resolve({state: 'confirmed', account: {provider: 'baidu', loggedIn: true, nickname: '迟到账号'}});
+    const accounts = await logoutPromise;
+    assert.equal(order.at(-1), 'logout', '退出登录应在旧轮询结束后执行');
+    assert.equal(accounts.find(row => row.provider === 'baidu').loggedIn, false);
+    assert.equal(service.cloudLoginStatus().state, 'idle');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('扫码登录处理过期、拒绝、轮询错误和错误 provider', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-cloud-states-'));
+  let mode = 'expired';
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      cloudLoginPollMs: 5,
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'startQR') return {id: `qr-${mode}`, image: 'AA', hint: '请扫码'};
+        if (message.method === 'pollQR') {
+          if (mode === 'expired') return {state: 'expired'};
+          if (mode === 'rejected') return {state: 'rejected'};
+          if (mode === 'wrong-provider') return {state: 'confirmed', account: {provider: 'baidu', loggedIn: true, nickname: '错误账号'}};
+          throw Error('poll failed');
+        }
+        return null;
+      }),
+    });
+    await service.start();
+    service.startCloudLogin('baidu');
+    await waitFor(() => service.cloudLoginStatus().state === 'expired', '未进入过期状态');
+    assert.match(service.cloudLoginStatus().error, /过期/);
+    mode = 'rejected';
+    service.startCloudLogin('quark');
+    await waitFor(() => service.cloudLoginStatus().state === 'error' && service.cloudLoginStatus().status === 'rejected', '未进入拒绝状态');
+    assert.match(service.cloudLoginStatus().error, /取消登录/);
+    mode = 'error';
+    service.startCloudLogin('baidu');
+    await waitFor(() => service.cloudLoginStatus().state === 'error' && /poll failed/.test(service.cloudLoginStatus().error), '轮询错误未显示');
+    mode = 'wrong-provider';
+    service.startCloudLogin('quark');
+    await waitFor(() => service.cloudLoginStatus().provider === 'quark' && service.cloudLoginStatus().state === 'success', '未进入成功状态');
+    assert.equal(service.cloudLoginStatus().account, null, '错误 provider 的账号不应透传');
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('网盘分享目录浏览、下载提示与文件夹任务', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-share-'));
+  const calls = [];
+  let note = '百度网盘需要登录后才能下载，请先扫码登录';
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: () => makePanChild(message => {
+        calls.push(message);
+        if (message.method === 'openShare') {
+          assert.equal(message.params.pwd, 'abcd');
+          return {
+            sessionId: 'sid-1',
+            provider: 'baidu',
+            providerName: '百度网盘',
+            title: '测试分享',
+            entries: [
+              {id: 'd1', name: '资料', isDir: true, size: -1, path: '资料', extra: 'ignored'},
+              {id: 'f1', name: 'readme.txt', isDir: false, size: 12, path: 'readme.txt'},
+            ],
+            downloadNote: note,
+          };
+        }
+        if (message.method === 'listDir') {
+          assert.equal(message.params.sessionId, 'sid-1');
+          assert.equal(message.params.dirId, 'd1');
+          return [
+            {id: 'f2', name: 'inside.mp4', isDir: false, size: 100, path: '资料/inside.mp4'},
+            {id: 'd2', name: '子目录', isDir: true, size: -1, path: '资料/子目录'},
+          ];
+        }
+        if (message.method === 'downloadNote') return note;
+        if (message.method === 'addShareTasks') return {added: [{id: 't1', name: 'inside.mp4'}], errors: []};
+        if (message.method === 'closeShare') return null;
+        return null;
+      }),
+    });
+    await service.start();
+    const opened = await service.openShare({provider: 'baidu', url: 'https://pan.baidu.com/s/1test', id: '1test'}, 'abcd');
+    assert.equal(opened.sessionId, 'sid-1');
+    assert.equal(opened.downloadNote, note);
+    const sub = await service.listShareDir('sid-1', 'd1');
+    assert.equal(sub.length, 2);
+    assert.equal(sub[0].path, '资料/inside.mp4');
+    assert.deepEqual(await service.shareDownloadNote('sid-1'), {note});
+    note = '';
+    assert.deepEqual(await service.shareDownloadNote('sid-1'), {note: ''});
+
+    const target = path.join(data, 'downloads');
+    const added = await service.addShareTasks('sid-1', [opened.entries[0], opened.entries[1], sub[0]], target);
+    assert.equal(added.added.length, 1);
+    const addCall = calls.find(row => row.method === 'addShareTasks');
+    assert.equal(addCall.params.entries.length, 2);
+    assert.deepEqual(addCall.params.entries.map(entry => entry.id), ['d1', 'f1']);
+    assert.equal(addCall.params.entries[0].isDir, true);
+    assert.equal('extra' in addCall.params.entries[0], false);
+    assert.equal(addCall.params.saveDir, target);
+    await assert.rejects(service.addShareTasks('sid-1', []), /请选择要下载的文件或文件夹/);
+    assert.deepEqual(service.closeShare('sid-1'), {closed: true});
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('网盘引擎错误保留可读原因和错误码', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-share-error-'));
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'openShare') throw Error('分享不存在、已取消或已过期（百度错误码 105）');
+        if (message.method === 'listDir') throw Error('目录不存在');
+        if (message.method === 'addShareTasks') throw Error('夸克网盘需要登录后才能下载');
+        return null;
+      }),
+    });
+    await service.start();
+    await assert.rejects(
+      service.openShare({provider: 'baidu', url: 'https://pan.baidu.com/s/1x', id: '1x'}),
+      error => error.code === 'LINKDOWN_FAILED' && /百度错误码 105/.test(error.message),
+    );
+    await assert.rejects(
+      service.listShareDir('sid-1', 'bad'),
+      error => error.code === 'LINKDOWN_FAILED' && /目录不存在/.test(error.message),
+    );
+    await assert.rejects(
+      service.addShareTasks('sid-1', [{id: 'f1', name: 'a.txt', isDir: false, size: 1, path: 'a.txt'}]),
+      error => error.code === 'LINKDOWN_FAILED' && /需要登录/.test(error.message),
+    );
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('网盘识别只保留 Mega/百度/夸克并拒绝其他 provider', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-provider-'));
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'detect') {
+          return {
+            shares: [
+              {provider: 'pan123', providerName: '123云盘', url: 'https://www.123pan.com/s/x', id: 'x'},
+              {provider: 'torrent', providerName: 'BT 种子', url: 'magnet:?xt=urn:btih:x', id: 'm'},
+              {provider: 'baidu', providerName: '百度网盘', url: 'https://pan.baidu.com/s/1x', id: '1x'},
+              {provider: 'quark', providerName: '夸克网盘', url: 'https://pan.quark.cn/s/x', id: 'x'},
+              {provider: 'mega', providerName: 'Mega', url: 'https://mega.nz/file/abcdefgh', id: 'abcdefgh'},
+            ],
+            direct: [],
+            unknown: [],
+          };
+        }
+        return null;
+      }),
+    });
+    await service.start();
+    const result = await service.detect('链接文本');
+    assert.deepEqual(result.shares.map(row => row.provider), ['baidu', 'quark', 'mega']);
+    assert.deepEqual(result.unsupported, ['123云盘', 'BT 种子']);
+    await assert.rejects(
+      service.openShare({provider: 'pan123', providerName: '123云盘', url: 'https://www.123pan.com/s/x'}),
+      error => error.code === 'LINKDOWN_FAILED' && /暂不支持该网盘/.test(error.message),
+    );
+    await assert.rejects(
+      service.openShare({provider: 'torrent', url: 'magnet:?xt=urn:btih:x'}),
+      error => error.code === 'LINKDOWN_FAILED' && /暂不支持该网盘/.test(error.message),
+    );
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('分享触发验证码事件时立即取消请求并返回清晰提示', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-captcha-'));
+  let panChild = null;
+  let listDeferred = null;
+  let listRequest = 0;
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+      spawnImpl: () => {
+        panChild = makePanChild(message => {
+          if (message.method === 'listDir') {
+            return new Promise((resolve, reject) => {
+              listDeferred = {resolve, reject};
+              listRequest = message.id;
+            });
+          }
+          if (message.method === 'pendingCaptchas') return [{id: 'cap-1'}];
+          if (message.method === 'cancelCaptcha') {
+            if (listDeferred) {
+              const deferred = listDeferred;
+              listDeferred = null;
+              deferred.reject(Error('已取消验证码，请重新解析或重试任务'));
+            }
+            return null;
+          }
+          return null;
+        });
+        return panChild;
+      },
+    });
+    await service.start();
+    const pending = service.listShareDir('sid-1', 'd1');
+    await waitFor(() => listDeferred !== null, 'listDir 未发出');
+    panChild.stdout.write(`${JSON.stringify({event: 'captcha'})}\n`);
+    await assert.rejects(
+      pending,
+      error => error.code === 'LINKDOWN_FAILED' && /验证码/.test(error.message),
+    );
+    assert.match(service.view().panAlert, /验证码/);
     await service.stop();
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
