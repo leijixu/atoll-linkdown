@@ -225,56 +225,197 @@ button:disabled { opacity: .5; cursor: default; }
 .progress > i { display: block; height: 100%; width: 0; background: var(--dock-accent, #2d6cdf); }
 pre { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 8px; border-radius: 8px; background: color-mix(in srgb, var(--dock-text, #f5f5f7) 5%, transparent); font-size: 11px; white-space: pre-wrap; word-break: break-all; }
 
-/* Atoll liquid glass: only enhance when the host says glass is on. */
+/* Atoll liquid glass: follow the host glass appearance (accent-tinted frosted panels). */
 :root[data-dock-glass="1"],
 :root[data-dock-glass="1"] body {
-  background: transparent;
+  background: transparent !important;
+}
+:root[data-dock-glass="1"] {
+  --dock-text: #f5f5f7 !important;
+  --dock-heading: #ffffff !important;
+  --dock-muted: #c4c7d8 !important;
+  --glass-surface: color-mix(in srgb, var(--dock-accent, #5e9bff) var(--dock-glass-tint-surface, 14%), rgba(20, 22, 30, var(--dock-glass-surface-op, 0.38)));
+  --glass-card: color-mix(in srgb, var(--dock-accent, #5e9bff) var(--dock-glass-tint-card, 10%), rgba(24, 26, 36, var(--dock-glass-card-op, 0.22)));
+  --glass-overlay: color-mix(in srgb, var(--dock-accent, #5e9bff) var(--dock-glass-tint-overlay, 12%), rgba(24, 26, 36, var(--dock-glass-overlay-op, 0.45)));
+  --glass-control: color-mix(in srgb, var(--dock-accent, #5e9bff) var(--dock-glass-tint-card, 10%), rgba(42, 46, 62, var(--dock-glass-control-op, 0.28)));
+  --glass-border: color-mix(in srgb, var(--dock-accent, #ffffff) 14%, rgba(255, 255, 255, 0.12));
+  --glass-rim: color-mix(in srgb, var(--dock-accent, #ffffff) var(--dock-glass-tint-rim, 26%), rgba(255, 255, 255, 0.16));
+  --glass-text: var(--dock-text, #f5f5f7);
+  --glass-heading: var(--dock-heading, var(--dock-text, #f5f5f7));
+  --glass-muted: var(--dock-muted, #b9bccb);
 }
 
+:root[data-dock-glass="1"] .page { gap: 12px; padding: 14px; }
+:root[data-dock-glass="1"] h1,
+:root[data-dock-glass="1"] h2,
+:root[data-dock-glass="1"] strong { color: var(--glass-heading); }
+:root[data-dock-glass="1"] h1 { font-size: 21px; font-weight: 700; letter-spacing: .01em; text-shadow: 0 1px 8px rgba(0, 0, 0, .28); }
+:root[data-dock-glass="1"] h2 { font-size: 15px; font-weight: 700; text-shadow: 0 1px 6px rgba(0, 0, 0, .24); }
+:root[data-dock-glass="1"] .sub,
+:root[data-dock-glass="1"] .muted,
+:root[data-dock-glass="1"] .label,
+:root[data-dock-glass="1"] .status,
+:root[data-dock-glass="1"] .path { color: var(--glass-muted); }
+
 :root[data-dock-glass="1"] .head {
-  padding: 10px 12px;
-  border: 1px solid var(--dock-glass-border, rgba(255,255,255,.16));
+  align-items: center;
+  padding: 12px 14px;
+  border: 1px solid var(--glass-border);
   border-radius: 16px;
-  background: var(--dock-glass-surface, rgba(28,30,42,.32));
-  -webkit-backdrop-filter: blur(var(--dock-glass-surface-blur, 18px)) saturate(1.25);
-  backdrop-filter: blur(var(--dock-glass-surface-blur, 18px)) saturate(1.25);
+  background-color: var(--glass-surface);
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, 0) 46%, rgba(0, 0, 0, .06));
+  box-shadow: inset 0 1px 0 var(--glass-rim), inset 0 -1px 0 rgba(255, 255, 255, .05), 0 12px 30px rgba(0, 0, 0, .18);
+  -webkit-backdrop-filter: blur(var(--dock-glass-surface-blur, 18px)) saturate(1.45);
+  backdrop-filter: blur(var(--dock-glass-surface-blur, 18px)) saturate(1.45);
 }
 
 :root[data-dock-glass="1"] .card {
-  background: var(--dock-glass-card, rgba(28,30,42,.22));
-  border-color: var(--dock-glass-border, rgba(255,255,255,.16));
-  -webkit-backdrop-filter: blur(var(--dock-glass-card-blur, 12px)) saturate(1.35) brightness(1.04);
-  backdrop-filter: blur(var(--dock-glass-card-blur, 12px)) saturate(1.35) brightness(1.04);
+  border: 1px solid var(--glass-border);
+  border-radius: 16px;
+  background-color: var(--glass-card);
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, .065), rgba(255, 255, 255, 0) 36%, rgba(0, 0, 0, .06));
+  color: var(--glass-text);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    inset 0 0 0 1px color-mix(in srgb, var(--dock-accent, #ffffff) 8%, rgba(255, 255, 255, .07)),
+    0 14px 34px rgba(0, 0, 0, .20);
+  -webkit-backdrop-filter: blur(var(--dock-glass-card-blur, 12px)) saturate(1.38);
+  backdrop-filter: blur(var(--dock-glass-card-blur, 12px)) saturate(1.38);
+  transition: background-color .25s ease, border-color .25s ease, box-shadow .25s ease;
+}
+
+:root[data-dock-glass="1"] button {
+  border-color: var(--glass-border);
+  background-color: var(--glass-control);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, 0) 58%);
+  color: var(--glass-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+  -webkit-backdrop-filter: blur(var(--dock-glass-control-blur, 8px)) saturate(1.25);
+  backdrop-filter: blur(var(--dock-glass-control-blur, 8px)) saturate(1.25);
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, color .18s ease, transform .12s ease;
+}
+:root[data-dock-glass="1"] button:hover:not(:disabled) {
+  filter: none;
+  background-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 16%, var(--glass-control));
+  border-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 40%, rgba(255, 255, 255, .18));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 4px 14px rgba(0, 0, 0, .16);
+}
+:root[data-dock-glass="1"] button:active:not(:disabled) { transform: translateY(1px); }
+:root[data-dock-glass="1"] button.primary {
+  background-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 34%, rgba(30, 28, 46, 0.42));
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0) 58%);
+  border-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 52%, rgba(255, 255, 255, .18));
+  color: var(--glass-heading);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), 0 6px 16px color-mix(in srgb, var(--dock-accent, #5e9bff) 22%, transparent);
+}
+:root[data-dock-glass="1"] button.primary:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 46%, rgba(30, 28, 46, 0.42));
+  border-color: color-mix(in srgb, var(--dock-accent, #ffffff) 56%, rgba(255, 255, 255, .20));
+}
+
+:root[data-dock-glass="1"] textarea,
+:root[data-dock-glass="1"] input:not([type="checkbox"]):not([type="radio"]),
+:root[data-dock-glass="1"] select {
+  border-color: var(--glass-border);
+  background-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 4%, rgba(12, 14, 24, 0.34));
+  color: var(--glass-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .07), inset 0 1px 6px rgba(0, 0, 0, .22);
+  -webkit-backdrop-filter: blur(var(--dock-glass-control-blur, 8px)) saturate(1.2);
+  backdrop-filter: blur(var(--dock-glass-control-blur, 8px)) saturate(1.2);
+}
+:root[data-dock-glass="1"] textarea::placeholder,
+:root[data-dock-glass="1"] input::placeholder { color: color-mix(in srgb, var(--glass-muted) 78%, transparent); }
+:root[data-dock-glass="1"] textarea:focus,
+:root[data-dock-glass="1"] input:not([type="checkbox"]):not([type="radio"]):focus,
+:root[data-dock-glass="1"] select:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 56%, rgba(255, 255, 255, .24));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dock-accent, #5e9bff) 18%, transparent), inset 0 1px 0 rgba(255, 255, 255, .08);
+}
+:root[data-dock-glass="1"] input[type="checkbox"],
+:root[data-dock-glass="1"] input[type="radio"] { accent-color: var(--dock-accent, #5e9bff); }
+
+:root[data-dock-glass="1"] .state {
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--dock-accent, #5e9bff) 12%, rgba(255, 255, 255, .07));
+  color: var(--glass-heading);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+  -webkit-backdrop-filter: blur(8px) saturate(1.2);
+  backdrop-filter: blur(8px) saturate(1.2);
 }
 
 :root[data-dock-glass="1"] .entry,
 :root[data-dock-glass="1"] .option {
-  background: var(--dock-glass-overlay, rgba(28,30,42,.22));
-  -webkit-backdrop-filter: blur(var(--dock-glass-overlay-blur, 12px)) saturate(1.2);
-  backdrop-filter: blur(var(--dock-glass-overlay-blur, 12px)) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, .06);
+  background-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 3%, rgba(255, 255, 255, .045));
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, .04), rgba(255, 255, 255, 0));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .055);
+  -webkit-backdrop-filter: blur(8px) saturate(1.18);
+  backdrop-filter: blur(8px) saturate(1.18);
+  transition: background-color .18s ease, border-color .18s ease;
+}
+:root[data-dock-glass="1"] .entry:hover,
+:root[data-dock-glass="1"] .option:hover {
+  background-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 8%, rgba(255, 255, 255, .065));
+  border-color: var(--glass-border);
+}
+:root[data-dock-glass="1"] .entry.current {
+  border-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 46%, var(--glass-border));
+  box-shadow: inset 3px 0 0 var(--dock-accent, #5e9bff), inset 0 1px 0 rgba(255, 255, 255, .10);
+}
+:root[data-dock-glass="1"] .shortcuts .chip {
+  border-color: var(--glass-border);
+  background-color: color-mix(in srgb, var(--dock-accent, #5e9bff) 8%, rgba(255, 255, 255, .08));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10);
+}
+:root[data-dock-glass="1"] .option input[type="radio"] {
+  border-color: var(--glass-border);
+  background: rgba(255, 255, 255, .05);
+}
+:root[data-dock-glass="1"] .option input[type="radio"]:checked {
+  border-color: var(--dock-accent, #5e9bff);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--dock-accent, #5e9bff) 40%, transparent);
 }
 
-:root[data-dock-glass="1"] button:not(.primary),
-:root[data-dock-glass="1"] textarea {
-  border-color: var(--dock-glass-border, rgba(255,255,255,.16));
-  background: var(--dock-glass-control, rgba(44,44,46,.35));
-  -webkit-backdrop-filter: blur(var(--dock-glass-control-blur, 8px)) saturate(1.2);
-  backdrop-filter: blur(var(--dock-glass-control-blur, 8px)) saturate(1.2);
+:root[data-dock-glass="1"] .shortcuts { border-top-color: color-mix(in srgb, var(--dock-text, #ffffff) 14%, transparent); }
+:root[data-dock-glass="1"] .vsep { background: color-mix(in srgb, var(--dock-text, #ffffff) 16%, transparent); }
+:root[data-dock-glass="1"] .progress {
+  background: rgba(255, 255, 255, .10);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .24);
 }
-
-:root[data-dock-glass="1"] .state {
-  border: 1px solid var(--dock-glass-border, rgba(255,255,255,.16));
-  background: var(--dock-glass-control, rgba(44,44,46,.35));
+:root[data-dock-glass="1"] .progress > i {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--dock-accent, #5e9bff) 78%, #ffffff), var(--dock-accent, #5e9bff));
+  box-shadow: 0 0 10px color-mix(in srgb, var(--dock-accent, #5e9bff) 45%, transparent);
 }
+:root[data-dock-glass="1"] pre {
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(10, 12, 20, 0.36);
+  color: var(--glass-text);
+}
+:root[data-dock-glass="1"] .settings-divider { border-top-color: rgba(255, 255, 255, .10); }
+:root[data-dock-glass="1"] #bili-qr,
+:root[data-dock-glass="1"] .cloud-qr {
+  border: 1px solid rgba(255, 255, 255, .20);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .28);
+}
+:root[data-dock-glass="1"] ::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--dock-accent, #5e9bff) 26%, rgba(255, 255, 255, .20)); }
+:root[data-dock-glass="1"] ::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--dock-accent, #5e9bff) 42%, rgba(255, 255, 255, .26)); }
+:root[data-dock-glass="1"] ::-webkit-scrollbar-track { background: transparent; }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root[data-dock-glass="1"] .head,
   :root[data-dock-glass="1"] .card,
   :root[data-dock-glass="1"] .entry,
   :root[data-dock-glass="1"] .option,
-  :root[data-dock-glass="1"] button:not(.primary),
-  :root[data-dock-glass="1"] textarea {
-    background: var(--dock-card, #1c1c1e);
+  :root[data-dock-glass="1"] button,
+  :root[data-dock-glass="1"] button.primary,
+  :root[data-dock-glass="1"] button:hover:not(:disabled),
+  :root[data-dock-glass="1"] .state,
+  :root[data-dock-glass="1"] textarea,
+  :root[data-dock-glass="1"] input:not([type="checkbox"]):not([type="radio"]),
+  :root[data-dock-glass="1"] select {
+    background: color-mix(in srgb, var(--dock-accent, #5e9bff) 8%, var(--dock-card, #1c1c1e));
+    background-image: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -285,9 +426,15 @@ pre { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 8px; border-r
   :root[data-dock-glass="1"] .card,
   :root[data-dock-glass="1"] .entry,
   :root[data-dock-glass="1"] .option,
-  :root[data-dock-glass="1"] button:not(.primary),
-  :root[data-dock-glass="1"] textarea {
-    background: var(--dock-card, #1c1c1e);
+  :root[data-dock-glass="1"] button,
+  :root[data-dock-glass="1"] button.primary,
+  :root[data-dock-glass="1"] button:hover:not(:disabled),
+  :root[data-dock-glass="1"] .state,
+  :root[data-dock-glass="1"] textarea,
+  :root[data-dock-glass="1"] input:not([type="checkbox"]):not([type="radio"]),
+  :root[data-dock-glass="1"] select {
+    background: color-mix(in srgb, var(--dock-accent, #5e9bff) 8%, var(--dock-card, #1c1c1e));
+    background-image: none;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -298,9 +445,15 @@ pre { max-height: 160px; overflow: auto; margin: 6px 0 0; padding: 8px; border-r
   :root[data-dock-glass="1"] .card,
   :root[data-dock-glass="1"] .entry,
   :root[data-dock-glass="1"] .option,
-  :root[data-dock-glass="1"] button:not(.primary),
-  :root[data-dock-glass="1"] textarea {
+  :root[data-dock-glass="1"] button,
+  :root[data-dock-glass="1"] button.primary,
+  :root[data-dock-glass="1"] button:hover:not(:disabled),
+  :root[data-dock-glass="1"] .state,
+  :root[data-dock-glass="1"] textarea,
+  :root[data-dock-glass="1"] input:not([type="checkbox"]):not([type="radio"]),
+  :root[data-dock-glass="1"] select {
     background: Canvas;
+    background-image: none;
     border-color: CanvasText;
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

@@ -68,6 +68,10 @@ test('设置只接受已知字段和合法范围', () => {
   assert.deepEqual(validateSettingsPatch({queueConcurrency: 2}), {queueConcurrency: 2});
   assert.throws(() => validateSettingsPatch({queueConcurrency: 0}), /并发/);
   assert.throws(() => validateSettingsPatch({queueConcurrency: 5}), /并发/);
+  assert.deepEqual(validateSettingsPatch({appearance: 'glass'}), {appearance: 'glass'});
+  assert.deepEqual(validateSettingsPatch({appearance: 'plain'}), {appearance: 'plain'});
+  assert.deepEqual(validateSettingsPatch({appearance: ''}), {appearance: ''});
+  assert.throws(() => validateSettingsPatch({appearance: 'neon'}), /外观/);
 });
 
 test('设置保存后可从 view 读取并持久化', async () => {
@@ -94,6 +98,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
       fragmentThreads: 3,
       cookieBrowser: 'edge',
       batchQuality: '720',
+      appearance: 'glass',
     });
     assert.equal(view.settings.downloadDir, downloadDir);
     assert.equal(view.settings.filenameTemplate, 'uploader_title');
@@ -109,6 +114,7 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(view.settings.fragmentThreads, 3);
     assert.equal(view.settings.cookieBrowser, 'edge');
     assert.equal(view.settings.batchQuality, '720');
+    assert.equal(view.settings.appearance, 'glass');
     const saved = JSON.parse(fs.readFileSync(path.join(data, 'settings.json'), 'utf8'));
     assert.equal(saved.filenameTemplate, 'uploader_title');
     assert.equal(saved.connections, 6);
@@ -119,6 +125,48 @@ test('设置保存后可从 view 读取并持久化', async () => {
     assert.equal(saved.burnDanmaku, true);
     assert.equal(saved.batchQuality, '720');
     assert.equal(saved.subLangs, 'zh');
+    assert.equal(saved.appearance, 'glass');
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('设置写入失败时不提交内存状态且并发保存按顺序合并', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-settings-fail-'));
+  try {
+    let failWrite = true;
+    let stored = null;
+    const service = createLinkdownService({
+      context: {
+        dataDirectory: data,
+        storage: {
+          read: async () => stored,
+          write: async (_category, _name, value) => {
+            if (failWrite) throw Error('disk full');
+            await new Promise(resolve => setTimeout(resolve, 10));
+            stored = value;
+          },
+        },
+      },
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: path.join(data, 'downloads'),
+    });
+    assert.equal(service.view().settings.appearance, '');
+    await assert.rejects(service.updateSettings({appearance: 'glass'}), /disk full/);
+    assert.equal(service.view().settings.appearance, '', '写入失败不应修改内存设置');
+    assert.equal(stored, null);
+
+    failWrite = false;
+    const [first, second] = await Promise.all([
+      service.updateSettings({appearance: 'glass'}),
+      service.updateSettings({queueConcurrency: 2}),
+    ]);
+    assert.equal(first.settings.appearance, 'glass');
+    assert.equal(second.settings.queueConcurrency, 2);
+    assert.equal(second.settings.appearance, 'glass');
+    const saved = JSON.parse(stored);
+    assert.equal(saved.appearance, 'glass');
+    assert.equal(saved.queueConcurrency, 2);
   } finally {
     fs.rmSync(data, {recursive: true, force: true});
   }

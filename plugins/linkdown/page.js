@@ -34,13 +34,61 @@ const state = {
   queueBusy: false,
   batchQualityInit: false,
   queueConcurrencyInit: false,
+  hostGlass: false,
+  glass: false,
+  glassPreference: '',
+  appearanceSaving: false,
+  appearanceVersion: 0,
 };
-try {
-  window.Atoll?.theme?.follow?.(true);
-} catch {
-  // 旧宿主没有主题 Hook 时保持普通实底样式。
-}
 const $ = id => document.getElementById(id);
+
+function hostGlassState() {
+  const root = document.documentElement;
+  if (root.dataset.dockGlass === '1' || root.dataset.dockMode === 'glass') return true;
+  try {
+    const current = window.Atoll?.theme?.current?.();
+    return current?.dockMode === 'glass' || current?.appearance?.glass?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+function applyAppearance() {
+  const glass = state.glassPreference ? state.glassPreference === 'glass' : state.hostGlass;
+  state.glass = glass;
+  const root = document.documentElement;
+  root.dataset.dockGlass = glass ? '1' : '0';
+  root.dataset.pageGlass = glass ? '1' : '0';
+  const button = $('toggle-appearance');
+  if (!button) return;
+  button.textContent = glass ? '外观：玻璃' : '外观：简约';
+  button.title = glass ? '当前为玻璃外观，点击切换为简约' : '当前为简约外观，点击切换为玻璃';
+  button.setAttribute('aria-pressed', glass ? 'true' : 'false');
+}
+
+function applyGlassTints(theme) {
+  const tinted = theme?.appearance?.glassTinted;
+  if (typeof tinted !== 'boolean') return;
+  const style = document.documentElement.style;
+  style.setProperty('--dock-glass-tint-surface', tinted ? '14%' : '0%');
+  style.setProperty('--dock-glass-tint-card', tinted ? '10%' : '0%');
+  style.setProperty('--dock-glass-tint-overlay', tinted ? '12%' : '0%');
+  style.setProperty('--dock-glass-tint-rim', tinted ? '26%' : '0%');
+}
+
+state.hostGlass = hostGlassState();
+applyAppearance();
+try {
+  // 玻璃外观由 page.css 统一接管；宿主只负责下发 --dock-glass-* 变量。
+  window.Atoll?.theme?.follow?.(false);
+  window.Atoll?.theme?.onChange?.(theme => {
+    state.hostGlass = theme?.dockMode === 'glass' || theme?.appearance?.glass?.enabled === true;
+    applyGlassTints(theme);
+    applyAppearance();
+  });
+} catch {
+  // 旧宿主没有主题 Hook 时使用当前 DOM 状态与默认简约样式。
+}
 const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
 const bytes = value => {
   const n = Number(value);
@@ -458,8 +506,17 @@ function render() {
 }
 
 async function refresh() {
+  const appearanceVersion = state.appearanceVersion;
   const view = await call('linkdown.view');
-  state.settings = view.settings;
+  const viewSettings = view.settings || {};
+  if (state.appearanceSaving || state.appearanceVersion !== appearanceVersion) {
+    state.settings = {...viewSettings, appearance: state.glassPreference || viewSettings.appearance || ''};
+  } else {
+    state.settings = viewSettings;
+    const appearance = String(viewSettings.appearance || '');
+    state.glassPreference = appearance === 'glass' || appearance === 'plain' ? appearance : '';
+    applyAppearance();
+  }
   state.panAlert = view.panAlert || '';
   if (!state.batchQualityInit && state.settings) {
     if (state.settings.batchQuality) $('batch-quality').value = state.settings.batchQuality;
@@ -1000,6 +1057,27 @@ const openSettings = async () => {
   }
 };
 $('open-settings').onclick = openSettings;
+$('toggle-appearance').onclick = async () => {
+  error('');
+  const previousPreference = state.glassPreference;
+  const next = state.glass ? 'plain' : 'glass';
+  state.appearanceVersion += 1;
+  state.appearanceSaving = true;
+  state.glassPreference = next;
+  applyAppearance();
+  try {
+    const view = await call('linkdown.saveSettings', {appearance: next});
+    state.settings = view?.settings || {...(state.settings || {}), appearance: next};
+    const saved = String(state.settings.appearance || '');
+    state.glassPreference = saved === 'glass' || saved === 'plain' ? saved : next;
+  } catch (reason) {
+    state.glassPreference = previousPreference;
+    error('外观设置保存失败：' + (reason.message || reason));
+  } finally {
+    state.appearanceSaving = false;
+    applyAppearance();
+  }
+};
 $('runtime-install').onclick = installRuntime;
 $('share-download').onclick = downloadShare;
 $('share-entries').onchange = event => {

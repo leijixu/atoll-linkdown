@@ -116,7 +116,7 @@ export function validateSettingsPatch(patch) {
     'downloadDir', 'filenameTemplate', 'codecPreference', 'subfolder',
     'saveCover', 'embedCover', 'saveSubs', 'saveDanmaku', 'burnDanmaku', 'subLangs',
     'proxy', 'connections', 'fragmentThreads', 'cookieBrowser', 'batchQuality',
-    'queueConcurrency',
+    'queueConcurrency', 'appearance',
   ]);
   for (const key of Object.keys(patch)) {
     if (!allowed.has(key)) throw Error(`未知设置项：${key}`);
@@ -190,6 +190,10 @@ export function validateSettingsPatch(patch) {
       throw Error('队列并发数必须是 1–4');
     }
     next.queueConcurrency = value;
+  }
+  if ('appearance' in patch) {
+    if (!['', 'glass', 'plain'].includes(patch.appearance)) throw Error('不支持的外观模式');
+    next.appearance = patch.appearance;
   }
   return next;
 }
@@ -571,6 +575,7 @@ export function createLinkdownService({
     cookieBrowser: '',
     batchQuality: 'best',
     queueConcurrency: 1,
+    appearance: '',
   };
   let runtimeInstallState = {state: 'idle', phase: '', received: 0, total: 0, percent: 0, startedAt: '', finishedAt: '', error: ''};
   let runtimeInstallTask = null;
@@ -613,34 +618,38 @@ export function createLinkdownService({
     }
   }
 
-  async function saveSettings(patch) {
-    settings = {...settings, ...validateSettingsPatch(patch)};
-    if (typeof settings.downloadDir !== 'string' || !settings.downloadDir.trim()) throw Error('下载目录无效');
-    settings.downloadDir = path.resolve(settings.downloadDir);
-    fs.mkdirSync(settings.downloadDir, {recursive: true});
-    const text = JSON.stringify({
-      downloadDir: settings.downloadDir,
-      filenameTemplate: settings.filenameTemplate,
-      codecPreference: settings.codecPreference,
-      subfolder: settings.subfolder,
-      saveCover: settings.saveCover,
-      embedCover: settings.embedCover,
-      saveSubs: settings.saveSubs,
-      saveDanmaku: settings.saveDanmaku,
-      burnDanmaku: settings.burnDanmaku,
-      subLangs: settings.subLangs,
-      proxy: settings.proxy,
-      connections: settings.connections,
-      fragmentThreads: settings.fragmentThreads,
-      cookieBrowser: settings.cookieBrowser,
-      batchQuality: settings.batchQuality,
-      queueConcurrency: settings.queueConcurrency,
-    });
-    const write = () => context.storage?.write
-      ? context.storage.write('config', 'settings.json', text)
-      : fs.writeFileSync(path.join(dataRoot, 'settings.json'), text);
-    settingsWrite = settingsWrite.then(write, write);
-    await settingsWrite;
+  function saveSettings(patch) {
+    const task = async () => {
+      const next = {...settings, ...validateSettingsPatch(patch)};
+      if (typeof next.downloadDir !== 'string' || !next.downloadDir.trim()) throw Error('下载目录无效');
+      next.downloadDir = path.resolve(next.downloadDir);
+      fs.mkdirSync(next.downloadDir, {recursive: true});
+      const text = JSON.stringify({
+        downloadDir: next.downloadDir,
+        filenameTemplate: next.filenameTemplate,
+        codecPreference: next.codecPreference,
+        subfolder: next.subfolder,
+        saveCover: next.saveCover,
+        embedCover: next.embedCover,
+        saveSubs: next.saveSubs,
+        saveDanmaku: next.saveDanmaku,
+        burnDanmaku: next.burnDanmaku,
+        subLangs: next.subLangs,
+        proxy: next.proxy,
+        connections: next.connections,
+        fragmentThreads: next.fragmentThreads,
+        cookieBrowser: next.cookieBrowser,
+        batchQuality: next.batchQuality,
+        queueConcurrency: next.queueConcurrency,
+        appearance: next.appearance,
+      });
+      if (context.storage?.write) await context.storage.write('config', 'settings.json', text);
+      else fs.writeFileSync(path.join(dataRoot, 'settings.json'), text);
+      settings = next;
+    };
+    const pending = settingsWrite.then(task, task);
+    settingsWrite = pending.catch(() => {});
+    return pending;
   }
 
   function cleanHistoryRecord(row) {
@@ -1065,6 +1074,7 @@ export function createLinkdownService({
         cookieBrowser: settings.cookieBrowser,
         batchQuality: settings.batchQuality,
         queueConcurrency: settings.queueConcurrency,
+        appearance: settings.appearance,
         error: settingsError,
       },
       task: publicTask(latestTask),
