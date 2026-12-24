@@ -4,6 +4,7 @@ param(
   [Parameter(Mandatory = $true)][string]$GoRoot,
   [string]$Out = '',
   [string]$CacheRoot = '',
+  [string]$PatchRoot = '',
   [string]$ExpectedCommit = 'fb5fca2980622fa8afbbbd8cd6a38bf08c76b6fa'
 )
 
@@ -11,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $plugin = Split-Path -Parent $PSScriptRoot
 if (-not $Out) { $Out = Join-Path $plugin 'service\pan-engine.exe' }
 if (-not $CacheRoot) { $CacheRoot = Join-Path $plugin '.tools\go' }
+if (-not $PatchRoot) { $PatchRoot = Join-Path $PSScriptRoot 'patches' }
 $UpstreamRoot = (Resolve-Path $UpstreamRoot).Path
 $GoRoot = (Resolve-Path $GoRoot).Path
 $Go = Join-Path $GoRoot 'bin\go.exe'
@@ -54,6 +56,22 @@ if (Test-Path -LiteralPath $snapshotZip) { Remove-Item -LiteralPath $snapshotZip
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $snapshotZip)) { throw "导出上游源码快照失败：$head" }
 Expand-Archive -LiteralPath $snapshotZip -DestinationPath $snapshot -Force
 Remove-Item -LiteralPath $snapshotZip -Force
+
+if (Test-Path -LiteralPath $PatchRoot) {
+  $patches = @(Get-ChildItem -LiteralPath $PatchRoot -Filter '*.patch' | Sort-Object Name)
+  if ($patches.Count -eq 0) { throw "补丁目录为空，拒绝构建未打补丁的 pan-engine：$PatchRoot" }
+  $requiredPatch = '0001-baidu-client-only-transfer.patch'
+  if (-not ($patches.Name -contains $requiredPatch)) { throw "缺少必需补丁：$requiredPatch" }
+  foreach ($patch in $patches) {
+    & git -C $snapshot apply --check --whitespace=nowarn $patch.FullName
+    if ($LASTEXITCODE -ne 0) { throw "上游补丁无法应用：$($patch.Name)" }
+    & git -C $snapshot apply --whitespace=nowarn $patch.FullName
+    if ($LASTEXITCODE -ne 0) { throw "应用上游补丁失败：$($patch.Name)" }
+    Write-Host "PATCH  : $($patch.Name)"
+  }
+} else {
+  throw "补丁目录不存在，拒绝构建未打补丁的 pan-engine：$PatchRoot"
+}
 
 Push-Location (Join-Path $snapshot 'pan')
 try {

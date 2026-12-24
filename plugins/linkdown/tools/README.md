@@ -19,6 +19,10 @@ pwsh -File plugins\linkdown\tools\build-pan-engine.ps1 `
 commit 导出干净源码快照构建（不读取工作树中被 gitignore 的文件）；Go 构建固定使用
 `-buildvcs=false -mod=readonly`，避免把本机 VCS 状态或隐式依赖变更打进二进制。
 
+构建前会自动按文件名顺序应用本目录 `patches/*.patch`。当前只有一个补丁：
+
+- `patches/0001-baidu-client-only-transfer.patch`：回移上游 v2.9.5 的百度大文件处理，识别 2026-12 起 `sharedownload` 返回的客户端加密串，改为临时转存后从自己网盘取下载地址。补丁只改 `pan/internal/provider/baidu/`。
+
 ## 2. link-core
 
 需要 CPython 3.14 x64 和上游源码（脚本会校验解释器版本与位数）：

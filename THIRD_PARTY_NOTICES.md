@@ -4,7 +4,7 @@
 
 | 组件 | 固定版本／来源 | 许可与源码 |
 | --- | --- | --- |
-| link-downloader | `MoyerZhang-Claude/link-downloader` v2.7.0，commit `fb5fca2980622fa8afbbbd8cd6a38bf08c76b6fa`；`pan-engine.exe` 与无头 `link-core.exe` 由本仓构建脚本从该源码生成 | [GPL-3.0 原文](licenses/linkdown-gpl.txt)；[基线源码](https://github.com/MoyerZhang-Claude/link-downloader/tree/v2.7.0)；构建见 `plugins/linkdown/tools/` |
+| link-downloader | `MoyerZhang-Claude/link-downloader` v2.7.0，commit `fb5fca2980622fa8afbbbd8cd6a38bf08c76b6fa`；`pan-engine.exe` 与无头 `link-core.exe` 由本仓构建脚本从该源码生成；`pan-engine` 应用了 [`0001-baidu-client-only-transfer.patch`](https://github.com/leijixu/atoll-linkdown/blob/main/plugins/linkdown/tools/patches/0001-baidu-client-only-transfer.patch)（回移上游 v2.9.5 的百度大文件转存回退） | [GPL-3.0 原文](licenses/linkdown-gpl.txt)；[基线源码](https://github.com/MoyerZhang-Claude/link-downloader/tree/v2.7.0)；构建与补丁见 `plugins/linkdown/tools/` |
 | yt-dlp | 2026.11.23；link-core 的视频解析依赖 | [Unlicense 原文](licenses/yt-dlp.txt)；[源码](https://github.com/yt-dlp/yt-dlp) |
 | yt-dlp-ejs | 0.8.0；YouTube JS 运行时依赖 | [源码与许可证](https://github.com/yt-dlp/ejs) |
 | curl_cffi | 0.16.3；HTTP 指纹依赖 | [MIT 源码](https://github.com/lexiforest/curl_cffi) |

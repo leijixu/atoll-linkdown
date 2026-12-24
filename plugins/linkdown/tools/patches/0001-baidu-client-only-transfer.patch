@@ -1,0 +1,813 @@
+diff --git a/pan/internal/provider/baidu/diag.go b/pan/internal/provider/baidu/diag.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d069d23b0d56cb95e4ad96988539b5779f2841c
+--- /dev/null
++++ b/pan/internal/provider/baidu/diag.go
+@@ -0,0 +1,72 @@
++package baidu
++
++import (
++	"errors"
++	"fmt"
++	"log"
++	"net/http"
++	"net/url"
++	"regexp"
++	"strings"
++
++	"pandl/internal/account"
++	"pandl/internal/engine"
++)
++
++var (
++	reTitle  = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
++	reScript = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
++	reTag    = regexp.MustCompile(`(?s)<[^>]*>`)
++	reSpace  = regexp.MustCompile(`\s+`)
++	reToken  = regexp.MustCompile(`[A-Za-z0-9_\-%]{24,}`) // 长串（token、签名、Cookie 值）打码
++)
++
++// notJSON 在百度接口回的不是 JSON（多半是网页）时调用：把是什么写进日志（接口路径、状态码、页面标题和开头的文字，
++// 长串打码，不含 Cookie），再按页面内容给出能看懂的错误。以前只说「无法识别的数据（HTTP 200）」，用户和我们都不知道是哪种。
++func notJSON(u string, resp *http.Response, data []byte) error {
++	path, loc := u, ""
++	if pu, err := url.Parse(u); err == nil {
++		path = pu.Path
++		// 被跳转到了别的页面（例如安全验证、登录页）：记下最后落到哪
++		if f := resp.Request; f != nil && f.URL != nil && f.URL.Host+f.URL.Path != pu.Host+pu.Path {
++			loc = f.URL.Host + f.URL.Path
++		}
++	}
++	text := string(data)
++	title := ""
++	if m := reTitle.FindStringSubmatch(text); m != nil {
++		title = strings.TrimSpace(reSpace.ReplaceAllString(m[1], " "))
++	}
++	body := reTag.ReplaceAllString(reScript.ReplaceAllString(text, " "), " ")
++	body = strings.TrimSpace(reSpace.ReplaceAllString(body, " "))
++	if r := []rune(body); len(r) > 160 {
++		body = string(r[:160]) + "…"
++	}
++	log.Printf("百度接口 %s 回的不是 JSON：HTTP %d，%s，%d 字节，标题「%s」，跳转 %s，内容：%s",
++		path, resp.StatusCode, resp.Header.Get("Content-Type"), len(data), reToken.ReplaceAllString(title, "***"),
++		loc, reToken.ReplaceAllString(body, "***"))
++
++	all := strings.ToLower(text + " " + loc)
++	has := func(words ...string) bool {
++		for _, w := range words {
++			if strings.Contains(all, strings.ToLower(w)) {
++				return true
++			}
++		}
++		return false
++	}
++	switch {
++	case len(strings.TrimSpace(text)) == 0:
++		return fmt.Errorf("百度没有返回内容（%s，HTTP %d），请稍后再试", path, resp.StatusCode)
++	case has("wappass.baidu.com", "安全验证", "verify.baidu.com", "百度安全验证", "seccaptcha"):
++		return engine.Permanent(errors.New("百度要求安全验证（访问太频繁或网络环境异常）：请在浏览器里打开这个分享链接、" +
++			"按提示完成验证，过几分钟再重试；一次少下几个文件"))
++	case has("访问过于频繁", "请求过于频繁", "操作太频繁", "too many requests"):
++		return errors.New("百度说访问太频繁，请过几分钟再试，一次少下几个文件")
++	case has("passport.baidu.com/v2/?login", "请登录", "登录百度帐号", "登录百度账号"):
++		return engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
++	case has("百度网盘客户端", "请使用客户端", "客户端下载"):
++		return engine.Permanent(errors.New("百度要求用「百度网盘」客户端下载这个文件，网页方式下不了"))
++	}
++	return fmt.Errorf("百度返回了无法识别的数据（%s，HTTP %d，页面「%s」）", path, resp.StatusCode, title)
++}
+diff --git a/pan/internal/provider/baidu/download.go b/pan/internal/provider/baidu/download.go
+index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e60896011240 100644
+--- a/pan/internal/provider/baidu/download.go
++++ b/pan/internal/provider/baidu/download.go
+@@ -6,10 +6,12 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"log"
+ 	"net/http"
+ 	"net/http/cookiejar"
+ 	"net/url"
+ 	"strings"
++	"sync"
+ 
+ 	"pandl/internal/account"
+ 	"pandl/internal/engine"
+@@ -18,32 +20,43 @@ import (
+ 
+ const needLoginNote = "百度网盘需要登录后才能下载，请先扫码登录"
+ 
++const expiredNote = "百度网盘的登录已经失效，重新扫码登录后才能下载"
++
+ // 获取真实地址和下载时依次尝试的 User-Agent（百度会按 UA 区分客户端）。
+ var downloadUAs = []string{"netdisk;P2SP;3.0.20.88", "LogStatistic", ua}
+ 
+ // taskSource 是保存在下载任务里的信息。
+ type taskSource struct {
+-	Surl    string `json:"surl"` // 1 开头的完整短链 ID
++	Surl    string `json:"surl"` // 完整的短链 ID
+ 	Pwd     string `json:"pwd,omitempty"`
+ 	ShareID string `json:"shareId"`
+ 	UK      string `json:"uk"`
+ 	FsID    string `json:"fsId"`
+ 	Size    int64  `json:"size"`
+ 	Name    string `json:"name"`
++	// 临时转存到自己网盘后的位置和文件编号，供续传核对，下载完保留副本。
++	TempPath  string `json:"tempPath,omitempty"`
++	TempFsID  string `json:"tempFsId,omitempty"`
++	TempOwner string `json:"tempOwner,omitempty"`
+ }
+ 
+-// Resolver 实现 queue.Resolver：用自己的账号直接获取分享文件的下载地址（不转存）。
++// Resolver 实现 queue.Resolver：用自己的账号获取分享文件的下载地址。
++// 先试直接下（不转存）；百度不给地址时（非会员的大文件）临时转存到自己网盘，副本需手动核对清理。
+ type Resolver struct {
+ 	client     *http.Client
+ 	noRedirect *http.Client
+ 	accounts   *account.Store
++
++	mu       sync.Mutex
++	dirReady string           // 哪个账号的临时文件夹已经建好了
++	refused  map[string]int64 // 账号 → 百度不给直接下的最小的文件大小：比它大的不用再试，直接转存
+ }
+ 
+ // NewResolver 创建百度下载地址解析器。
+ func NewResolver(client *http.Client, accounts *account.Store) *Resolver {
+ 	nr := *client
+ 	nr.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+-	return &Resolver{client: client, noRedirect: &nr, accounts: accounts}
++	return &Resolver{client: client, noRedirect: &nr, accounts: accounts, refused: map[string]int64{}}
+ }
+ 
+ // sharedownload 的错误码。
+@@ -64,58 +77,136 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
+ 	if err := json.Unmarshal(raw, &ts); err != nil {
+ 		return nil, engine.Permanent(fmt.Errorf("任务数据损坏：%w", err))
+ 	}
++	v, err := r.visit(ctx, baseURL+"/s/"+ts.Surl)
++	if err != nil {
++		return nil, err
++	}
++	// 已经转存过（暂停后继续、下载地址过期）：接着用
++	if ts.TempPath != "" {
++		if ts.TempOwner != "" && ts.TempOwner != v.acc.UID {
++			return nil, engine.Permanent(errors.New("百度网盘账号已切换，请重新添加任务"))
++		}
++		if !inTemp(ts.TempPath) || ts.TempFsID == "" || ts.TempFsID == "0" {
++			return nil, engine.Permanent(errors.New("临时文件信息不完整，请重新添加任务"))
++		}
++		src, err := r.fromDrive(ctx, v, ts, ts.TempPath, ts.TempFsID)
++		if err == nil {
++			return src, nil
++		}
++		if !errors.Is(err, errGone) {
++			return nil, err
++		}
++		ts.TempPath, ts.TempFsID, ts.TempOwner = "", "", "" // 临时文件没了（比如清空了那个文件夹）：重新来
++	}
++	// 自己的分享：原文件就在自己网盘里，百度也不让转存，直接下它。
++	// 不记 TempPath，避免将原文件误报为转存副本。
++	own := v.acc.UID != "" && v.acc.UID == ts.UK
++	if own {
++		f, err := v.findOwn(ctx, ts)
++		if err == nil {
++			engine.ReportPhase(ctx, "这是你自己的分享，直接下载网盘里的原文件")
++			return r.fromDrive(ctx, v, ts, f.Path, ts.FsID)
++		}
++		log.Printf("自己的分享，但没找到原文件：%v", err)
++	}
++
++	// 有提取码时先校验，拿到 randsk（证明输过提取码）
++	if ts.Pwd != "" {
++		v.randsk, err = verifyPassword(ctx, v.c, v.do, shortID(ts.Surl), ts.Pwd)
++		var wrong *share.PasswordError
++		if errors.As(err, &wrong) || errors.Is(err, share.ErrNotFound) {
++			return nil, engine.Permanent(err) // 提取码不对、分享没了：重试没用
++		}
++		if err != nil {
++			return nil, err // 网络出错之类：过一会儿自动重试
++		}
++	}
++	direct := errClientOnly
++	if r.mayDirect(v.acc, ts.Size) {
++		link, size, err := v.shareLink(ctx, ts, false)
++		if err == nil {
++			return r.source(ctx, v, ts, link, size)
++		}
++		if !errors.Is(err, errClientOnly) && !errors.Is(err, errNeedCaptcha) {
++			return nil, err
++		}
++		if direct = err; errors.Is(err, errClientOnly) {
++			r.refuse(v.acc, ts.Size)
++		}
++	}
++	var src *engine.Source
++	if own {
++		err = engine.Permanent(errors.New("这是你自己的分享，但在你的网盘里找不到原文件（可能已经移走或删除了）"))
++	} else {
++		src, err = r.viaDrive(ctx, v, ts) // 转存不用输验证码：百度要验证码时也先试转存，尽量不打扰用户
++	}
++	if err == nil || src != nil || ctx.Err() != nil || !errors.Is(direct, errNeedCaptcha) {
++		return src, err
++	}
++	log.Printf("转存不了，改成输入验证码直接下载：%v", err)
++	link, size, err := v.shareLink(ctx, ts, true)
++	if err != nil {
++		return nil, err
++	}
++	return r.source(ctx, v, ts, link, size)
++}
++
++// mayDirect：值不值得试直接下载。非会员的大文件百度不给，试过一次就知道，后面一样大或更大的直接转存，少发几个请求。
++func (r *Resolver) mayDirect(acc account.Account, size int64) bool {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	limit := r.refused[acc.UID]
++	return acc.IsVIP || limit == 0 || size < limit
++}
++
++func (r *Resolver) refuse(acc account.Account, size int64) {
++	r.mu.Lock()
++	defer r.mu.Unlock()
++	if old := r.refused[acc.UID]; size > 0 && (old == 0 || size < old) {
++		r.refused[acc.UID] = size
++	}
++}
++
++// visit 用登录账号打开一次网盘网页（page），后面的接口都在这个会话里调。
++func (r *Resolver) visit(ctx context.Context, page string) (*visit, error) {
+ 	acc, ok := r.accounts.Get(share.Baidu)
+ 	if !ok || acc.Cookies["BDUSS"] == "" {
+ 		return nil, engine.Permanent(errors.New(needLoginNote))
+ 	}
+-	login := cookieHeader(acc.Cookies)
+-	surl := strings.TrimPrefix(ts.Surl, "1")
+-	referer := baseURL + "/s/" + ts.Surl
+-
+-	// 模拟一次完整的浏览器会话：登录 cookie + 打开分享页时百度下发的 cookie（BAIDUID、PANPSC 等）。
+-	// 只带登录 cookie 时，百度会返回 9019（need verify）。
+ 	pan, _ := url.Parse(baseURL + "/")
+ 	jar, _ := cookiejar.New(nil)
+ 	seedCookies(jar, pan, acc.Cookies)
+-	c := &http.Client{Transport: r.client.Transport, Jar: jar, Timeout: r.client.Timeout}
+-	do := func(ctx context.Context, method, u string, form url.Values, referer string, out any) error {
+-		return r.do(ctx, c, method, u, form, referer, out)
+-	}
+-	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, referer, nil); err == nil {
++	v := &visit{r: r, acc: acc, referer: page,
++		c: &http.Client{Transport: r.client.Transport, Jar: jar, Timeout: r.client.Timeout}}
++	if req, err := http.NewRequestWithContext(ctx, http.MethodGet, page, nil); err == nil {
+ 		req.Header.Set("User-Agent", ua)
+-		if resp, err := c.Do(req); err == nil {
++		if resp, err := v.c.Do(req); err == nil {
+ 			io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<20))
+ 			resp.Body.Close()
+ 		} else if ctx.Err() != nil {
+ 			return nil, ctx.Err()
+ 		}
+ 	}
+-
+-	// 1. 有提取码时先校验，拿到 randsk（证明输过提取码）
+-	randsk := ""
+-	if ts.Pwd != "" {
+-		var err error
+-		randsk, err = verifyPassword(ctx, c, do, surl, ts.Pwd)
+-		if err != nil {
+-			return nil, engine.Permanent(err)
+-		}
+-	}
+-
+-	// 2. 取 bdstoken（网页版请求都带它；不带时分享下载接口会返回 9019 need verify）
+ 	var ls struct {
+ 		Errno     int `json:"errno"`
+ 		LoginInfo struct {
+ 			Bdstoken string `json:"bdstoken"`
+ 		} `json:"login_info"`
+ 	}
+-	if err := r.do(ctx, c, http.MethodGet, baseURL+"/api/loginStatus?clienttype=0&app_id=250528&web=1&channel=chunlei", nil, referer, &ls); err != nil {
++	if err := v.do(ctx, http.MethodGet, baseURL+"/api/loginStatus?clienttype=0&app_id=250528&web=1&channel=chunlei", nil, page, &ls); err != nil {
+ 		return nil, err
+ 	}
+ 	if ls.Errno == -6 {
+ 		return nil, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
+ 	}
++	v.bdstoken = ls.LoginInfo.Bdstoken
++	return v, nil
++}
+ 
+-	// 3. 取签名和时间戳
++// shareLink 用分享下载接口拿地址（不转存）。百度要验证码时：captcha 为真就弹出来让用户输，否则返回 errNeedCaptcha。
++func (v *visit) shareLink(ctx context.Context, ts taskSource, captcha bool) (string, int64, error) {
++	v.mixed = true
++	// 取签名和时间戳
+ 	var tc struct {
+ 		Errno int `json:"errno"`
+ 		Data  struct {
+@@ -125,18 +216,18 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
+ 	}
+ 	u := fmt.Sprintf("%s/share/tplconfig?surl=%s&fields=sign,timestamp&channel=chunlei&web=1&app_id=250528&clienttype=0",
+ 		baseURL, url.QueryEscape(ts.Surl))
+-	if err := r.do(ctx, c, http.MethodGet, u, nil, referer, &tc); err != nil {
+-		return nil, err
++	if err := v.do(ctx, http.MethodGet, u, nil, v.referer, &tc); err != nil {
++		return "", 0, err
+ 	}
+ 	if tc.Errno != 0 || tc.Data.Sign == "" {
+ 		if tc.Errno == -6 {
+-			return nil, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
++			return "", 0, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
+ 		}
+-		return nil, fmt.Errorf("获取百度下载签名失败（错误码 %d）", tc.Errno)
++		return "", 0, fmt.Errorf("获取百度下载签名失败（错误码 %d）", tc.Errno)
+ 	}
+ 
+-	// 4. 用分享下载接口拿 dlink（不需要转存）。按网页版的写法：clienttype=0 + bdstoken
+-	sekey, _ := url.QueryUnescape(randsk)
++	// 按网页版的写法：clienttype=0 + bdstoken
++	sekey, _ := url.QueryUnescape(v.randsk)
+ 	extra, _ := json.Marshal(map[string]string{"sekey": sekey})
+ 	form := url.Values{
+ 		"encrypt": {"0"}, "extra": {string(extra)}, "fid_list": {"[" + ts.FsID + "]"},
+@@ -144,39 +235,39 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
+ 	}
+ 	q := url.Values{
+ 		"app_id": {"250528"}, "channel": {"chunlei"}, "clienttype": {"0"}, "web": {"1"},
+-		"sign": {tc.Data.Sign}, "timestamp": {tc.Data.Timestamp.String()}, "bdstoken": {ls.LoginInfo.Bdstoken},
++		"sign": {tc.Data.Sign}, "timestamp": {tc.Data.Timestamp.String()}, "bdstoken": {v.bdstoken},
+ 	}
+ 	u = baseURL + "/api/sharedownload?" + q.Encode()
+ 	var sd struct {
+-		Errno   int    `json:"errno"`
+-		ShowMsg string `json:"show_msg"`
+-		ErrMsg  string `json:"errmsg"`
+-		List    []struct {
+-			Dlink string  `json:"dlink"`
+-			Size  flexInt `json:"size"`
+-		} `json:"list"`
++		Errno   int             `json:"errno"`
++		ShowMsg string          `json:"show_msg"`
++		ErrMsg  string          `json:"errmsg"`
++		RawList json.RawMessage `json:"list"`
+ 	}
+ 	for attempt := 0; ; attempt++ {
+-		sd.Errno, sd.List = 0, nil
+-		if err := r.do(ctx, c, http.MethodPost, u, form, referer, &sd); err != nil {
+-			return nil, err
++		sd.Errno, sd.RawList = 0, nil
++		if err := v.do(ctx, http.MethodPost, u, form, v.referer, &sd); err != nil {
++			return "", 0, err
+ 		}
+ 		if sd.Errno != -20 {
+ 			break
+ 		}
++		if !captcha {
++			return "", 0, errNeedCaptcha
++		}
+ 		if attempt >= 3 {
+-			return nil, engine.Permanent(errors.New("百度验证码连续验证失败，请重试任务"))
++			return "", 0, engine.Permanent(errors.New("百度验证码连续验证失败，请重试任务"))
+ 		}
+-		code, token, err := requestCaptcha(ctx, c, do, "share", referer, attempt)
++		code, token, err := requestCaptcha(ctx, v.c, v.do, "share", v.referer, attempt)
+ 		if err != nil {
+-			return nil, err
++			return "", 0, err
+ 		}
+ 		form.Set("vcode_input", code)
+ 		form.Set("vcode_str", token)
+ 	}
+ 	if sd.Errno != 0 {
+ 		if sd.Errno == -6 {
+-			return nil, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
++			return "", 0, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
+ 		}
+ 		msg, known := shareDownloadErrors[sd.Errno]
+ 		if !known {
+@@ -187,28 +278,45 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
+ 		}
+ 		err := fmt.Errorf("百度网盘：%s（错误码 %d）", msg, sd.Errno)
+ 		if sd.Errno == 112 { // 签名过期：重试会重新取签名
+-			return nil, err
++			return "", 0, err
++		}
++		return "", 0, engine.Permanent(err)
++	}
++	// 2026 年起（12 月实测）：非会员下大文件时，百度不给下载地址，list 换成一串加密数据，
++	// 是交给「百度网盘」客户端用的（网页版这时也只能调起客户端）。以前这里报「无法识别的数据（HTTP 200）」
++	if len(sd.RawList) > 0 && sd.RawList[0] == '"' {
++		log.Printf("百度 sharedownload 只给了客户端用的加密数据（%d 字节），网页方式拿不到下载地址", len(sd.RawList))
++		return "", 0, errClientOnly
++	}
++	var list []struct {
++		Dlink string  `json:"dlink"`
++		Size  flexInt `json:"size"`
++	}
++	if len(sd.RawList) > 0 {
++		if err := json.Unmarshal(sd.RawList, &list); err != nil {
++			return "", 0, fmt.Errorf("百度返回的下载列表格式变了：%w", err)
+ 		}
+-		return nil, engine.Permanent(err)
+ 	}
+-	if len(sd.List) == 0 || sd.List[0].Dlink == "" {
+-		return nil, errors.New("百度没有返回下载地址")
++	if len(list) == 0 || list[0].Dlink == "" {
++		return "", 0, errors.New("百度没有返回下载地址")
++	}
++	if ts.Size > 0 {
++		return list[0].Dlink, ts.Size, nil
+ 	}
++	return list[0].Dlink, int64(list[0].Size), nil
++}
+ 
+-	// 5. dlink 带登录 cookie 访问一次，拿到真实的文件地址
+-	link, usedUA, err := r.realLink(ctx, sd.List[0].Dlink, login)
++// source 带登录 cookie 访问一次 dlink，拿到真实的文件地址。
++func (r *Resolver) source(ctx context.Context, v *visit, ts taskSource, dlink string, size int64) (*engine.Source, error) {
++	link, usedUA, err := r.realLink(ctx, dlink, cookieHeader(v.acc.Cookies))
+ 	if err != nil {
+ 		return nil, err
+ 	}
+ 	h := http.Header{}
+ 	h.Set("User-Agent", usedUA)
+-	size := ts.Size
+-	if size <= 0 {
+-		size = int64(sd.List[0].Size)
+-	}
+ 	// 百度网页版下载地址单次请求最多 4MB（实测 8MB 就返回 403），而且换 UA 也会 403
+ 	src := &engine.Source{URL: link, Header: h, Size: size, FileName: ts.Name, MaxChunk: maxChunk}
+-	if !acc.IsVIP {
++	if !v.acc.IsVIP {
+ 		src.MaxConns = 1 // 非会员本来就被百度限速，多连接还容易触发风控
+ 	}
+ 	setVerify(ctx, r.client, src)
+@@ -279,7 +387,7 @@ func (r *Resolver) do(ctx context.Context, c *http.Client, method, u string, for
+ 		return err
+ 	}
+ 	if err := json.Unmarshal(data, out); err != nil {
+-		return fmt.Errorf("百度返回了无法识别的数据（HTTP %d）", resp.StatusCode)
++		return notJSON(u, resp, data)
+ 	}
+ 	return nil
+ }
+@@ -300,7 +408,7 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
+ 			lastErr = err
+ 			continue
+ 		}
+-		io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
++		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+ 		resp.Body.Close()
+ 		switch {
+ 		case resp.StatusCode >= 300 && resp.StatusCode < 400:
+@@ -311,6 +419,7 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
+ 			return dlink, agent, nil // dlink 本身就能直接下载
+ 		default:
+ 			lastErr = &engine.HTTPError{Code: resp.StatusCode, Status: resp.Status}
++			log.Printf("百度下载地址被拒：HTTP %d，UA %s，%s", resp.StatusCode, agent, reToken.ReplaceAllString(string(body[:min(len(body), 300)]), "***"))
+ 		}
+ 	}
+ 	if lastErr == nil {
+@@ -318,3 +427,6 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
+ 	}
+ 	return "", "", fmt.Errorf("获取百度真实下载地址失败：%w", lastErr)
+ }
++
++// errClientOnly：百度不给网页下载地址，只给了它自己客户端用的加密数据（非会员下大文件）。改成先转存到自己网盘再下。
++var errClientOnly = errors.New("百度只允许用「百度网盘」客户端下载这个文件")
+diff --git a/pan/internal/provider/baidu/transfer.go b/pan/internal/provider/baidu/transfer.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c6f465e21716a02bdcdc37334259e7c2b1586eb
+--- /dev/null
++++ b/pan/internal/provider/baidu/transfer.go
+@@ -0,0 +1,332 @@
++package baidu
++
++import (
++	"context"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"net/http"
++	"net/url"
++	"strings"
++
++	"pandl/internal/account"
++	"pandl/internal/engine"
++	"pandl/internal/share"
++)
++
++// 百度不给非会员大文件的网页下载地址（见 download.go 的 errClientOnly），改成：
++// 先转存到自己网盘的临时文件夹 → 用「下载自己网盘里的文件」的接口拿地址，副本留给用户核对清理。
++// 速度还是百度给非会员的速度（2026-12 实测每秒 0.1 MB 左右），只是从「完全下不了」变成能下。
++//
++// 注意：不要用 filemetas 的 origin=dlna。那是给投屏用的地址，不限速，但拿来下载等于绕过非会员限速，
++// 百度在查（非视频文件直接报 31329 hit illegal dlna），用户的账号可能被限制。
++
++// tempDir 是自己网盘里存放临时转存文件的文件夹，沿用旧名称以便续传。
++const tempDir = "/PanDL临时转存（可删除）"
++
++const webQuery = "channel=chunlei&web=1&app_id=250528&clienttype=0"
++
++// shortID 去掉旧版分享编号开头的类型标记 1 或 5。
++func shortID(full string) string {
++	if strings.HasPrefix(full, "1") || strings.HasPrefix(full, "5") {
++		return full[1:]
++	}
++	return full
++}
++
++var (
++	errGone        = errors.New("网盘里已经没有这个文件")
++	errNeedCaptcha = errors.New("百度要求输入验证码")
++)
++
++// visit 是一次网盘会话：登录 cookie + 打开网页时百度下发的 cookie（BAIDUID、PANPSC 等）。
++// 只带登录 cookie 时，百度会返回 9019（need verify）。
++type visit struct {
++	r        *Resolver
++	c        *http.Client
++	acc      account.Account
++	referer  string
++	bdstoken string // 网页版请求都带它；不带时也会返回 9019
++	randsk   string // 证明输过提取码
++	mixed    bool   // 在这个会话里试过「直接下载分享」（见 fromDrive）
++}
++
++func (v *visit) do(ctx context.Context, method, u string, form url.Values, referer string, out any) error {
++	return v.r.do(ctx, v.c, method, u, form, referer, out)
++}
++
++// api 调网盘自己的接口（path 里可以带参数）。
++func (v *visit) api(ctx context.Context, method, path string, form url.Values, out any) error {
++	sep := "?"
++	if strings.Contains(path, "?") {
++		sep = "&"
++	}
++	return v.do(ctx, method, baseURL+path+sep+webQuery+"&bdstoken="+url.QueryEscape(v.bdstoken), form, v.referer, out)
++}
++
++// driveFile 是自己网盘里的一个文件。
++type driveFile struct {
++	FsID  flexInt `json:"fs_id"`
++	Dir   flexInt `json:"isdir"`
++	Path  string  `json:"path"`
++	Size  flexInt `json:"size"`
++	MTime flexInt `json:"server_mtime"`
++	Dlink string  `json:"dlink"`
++	Errno int     `json:"errno"`
++}
++
++func (f driveFile) id() string { return fmt.Sprint(int64(f.FsID)) }
++
++// meta 查自己网盘里一个文件的信息（dlink：要不要下载地址）。fsid 不为空时还要核对是不是同一个文件。
++func (v *visit) meta(ctx context.Context, path, fsid string, dlink bool) (driveFile, error) {
++	target, _ := json.Marshal([]string{path})
++	want := "0"
++	if dlink {
++		want = "1"
++	}
++	var r struct {
++		Errno int         `json:"errno"`
++		Info  []driveFile `json:"info"`
++	}
++	if err := v.api(ctx, http.MethodGet, "/api/filemetas?dlink="+want+"&target="+url.QueryEscape(string(target)), nil, &r); err != nil {
++		return driveFile{}, err
++	}
++	if r.Errno == -6 {
++		return driveFile{}, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
++	}
++	if len(r.Info) > 0 && r.Info[0].Errno == 0 && r.Info[0].FsID != 0 {
++		f := r.Info[0]
++		if fsid != "" && f.id() != fsid {
++			return driveFile{}, errGone // 同一个位置上换成了别的文件
++		}
++		return f, nil
++	}
++	if r.Errno == -9 || r.Errno == 12 || len(r.Info) > 0 && r.Info[0].Errno == -9 {
++		return driveFile{}, errGone
++	}
++	return driveFile{}, fmt.Errorf("读取网盘里的文件信息失败（错误码 %d）", r.Errno)
++}
++
++// list 列出自己网盘的一个文件夹；文件夹不存在时返回 errGone。
++func (v *visit) list(ctx context.Context, dir string) ([]driveFile, error) {
++	var out []driveFile
++	for page := 1; page < 100; page++ {
++		var r struct {
++			Errno int         `json:"errno"`
++			List  []driveFile `json:"list"`
++		}
++		if err := v.api(ctx, http.MethodGet, fmt.Sprintf("/api/list?order=time&desc=1&num=%d&page=%d&dir=%s", pageSize, page, url.QueryEscape(dir)), nil, &r); err != nil {
++			return nil, err
++		}
++		switch r.Errno {
++		case 0:
++		case -9:
++			return nil, errGone
++		case -6:
++			return nil, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
++		default:
++			return nil, fmt.Errorf("读取网盘文件夹失败（错误码 %d）", r.Errno)
++		}
++		out = append(out, r.List...)
++		if len(r.List) < pageSize {
++			break
++		}
++	}
++	return out, nil
++}
++
++// quota 返回网盘还剩多少空间、一共多少。
++func (v *visit) quota(ctx context.Context) (free, total int64, err error) {
++	var r struct {
++		Errno int     `json:"errno"`
++		Total flexInt `json:"total"`
++		Used  flexInt `json:"used"`
++	}
++	if err := v.api(ctx, http.MethodGet, "/api/quota?checkexpire=1&checkfree=1", nil, &r); err != nil {
++		return -1, 0, err
++	}
++	if r.Errno == -6 {
++		return -1, 0, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
++	}
++	if r.Errno != 0 || r.Total <= 0 {
++		return -1, 0, fmt.Errorf("查询网盘空间失败（错误码 %d）", r.Errno)
++	}
++	return max(0, int64(r.Total-r.Used)), int64(r.Total), nil
++}
++
++// ensureDir 保证临时文件夹存在。直接新建的话，已经有同名的时百度会另建一个带编号的，所以要先看有没有。
++func (v *visit) ensureDir(ctx context.Context) error {
++	v.r.mu.Lock()
++	ok := v.r.dirReady == v.acc.UID && v.acc.UID != ""
++	v.r.mu.Unlock()
++	if ok {
++		return nil
++	}
++	if _, err := v.list(ctx, tempDir); errors.Is(err, errGone) {
++		var r struct {
++			Errno int `json:"errno"`
++		}
++		if err := v.api(ctx, http.MethodPost, "/api/create?a=commit", url.Values{"path": {tempDir}, "isdir": {"1"}, "block_list": {"[]"}}, &r); err != nil {
++			return err
++		}
++		if r.Errno != 0 {
++			return fmt.Errorf("在百度网盘里新建临时文件夹失败（错误码 %d）", r.Errno)
++		}
++	} else if err != nil {
++		return err
++	}
++	v.r.mu.Lock()
++	v.r.dirReady = v.acc.UID
++	v.r.mu.Unlock()
++	return nil
++}
++
++// transferErrors 是转存接口的错误码（没列出来的用百度给的 show_msg）。
++var transferErrors = map[int]string{
++	-62: "访问太频繁，请过一会儿再试", -33: "一次转存的文件太多", 9013: "访问太频繁，请过一会儿再试", 9019: "要求安全验证，请在浏览器里打开这个分享、按提示验证后再试",
++	111: "有别的转存还没完成，请稍后再试", 120: "转存的文件数超过了非会员的上限", 130: "转存的文件数超过了上限",
++}
++
++// save 把分享里的文件转存到临时文件夹。
++func (v *visit) save(ctx context.Context, ts taskSource) (driveFile, error) {
++	for attempt := 0; ; attempt++ {
++		if err := v.ensureDir(ctx); err != nil {
++			return driveFile{}, err
++		}
++		sekey, _ := url.QueryUnescape(v.randsk)
++		q := url.Values{"shareid": {ts.ShareID}, "from": {ts.UK}, "sekey": {sekey}, "ondup": {"newcopy"}, "async": {"1"}}
++		var r struct {
++			Errno   int    `json:"errno"`
++			ShowMsg string `json:"show_msg"`
++			Info    []struct {
++				Errno int `json:"errno"`
++			} `json:"info"`
++			Extra struct {
++				List []struct {
++					To   string  `json:"to"`
++					ToID flexInt `json:"to_fs_id"`
++				} `json:"list"`
++			} `json:"extra"`
++		}
++		if err := v.api(ctx, http.MethodPost, "/share/transfer?"+q.Encode(), url.Values{"fsidlist": {"[" + ts.FsID + "]"}, "path": {tempDir}}, &r); err != nil {
++			return driveFile{}, err
++		}
++		code := r.Errno
++		if code == 12 && len(r.Info) > 0 && r.Info[0].Errno != 0 { // 12 = 有文件没转存成功，具体原因在 info 里
++			code = r.Info[0].Errno
++		}
++		switch code {
++		case 0:
++			if len(r.Extra.List) != 1 || !inTemp(r.Extra.List[0].To) || r.Extra.List[0].ToID <= 0 {
++				return driveFile{}, errors.New("百度转存后没有说文件存在哪里，请稍后重试")
++			}
++			return driveFile{Path: r.Extra.List[0].To, FsID: r.Extra.List[0].ToID, Size: flexInt(ts.Size)}, nil
++		case -10, -32, 20:
++			return driveFile{}, engine.Permanent(errors.New("百度网盘空间不足，无法转存副本"))
++		case -6:
++			return driveFile{}, engine.Permanent(fmt.Errorf("百度网盘%w", account.ErrExpired))
++		case 105, 115, 116, 117, 145:
++			return driveFile{}, engine.Permanent(share.ErrNotFound)
++		case 2, -7: // 临时文件夹刚被删掉了：重新建一个再来
++			if attempt == 0 && !strings.Contains(r.ShowMsg, "已存在") {
++				v.r.mu.Lock()
++				v.r.dirReady = ""
++				v.r.mu.Unlock()
++				continue
++			}
++		}
++		msg := transferErrors[code]
++		if msg == "" {
++			msg = strings.TrimSpace(r.ShowMsg)
++		}
++		if msg == "" {
++			msg = "百度没有说原因"
++		}
++		return driveFile{}, fmt.Errorf("转存到你的百度网盘失败：%s（错误码 %d）", msg, code)
++	}
++}
++
++// inTemp：仅认可临时文件夹下的直接子文件。
++func inTemp(path string) bool {
++	name, ok := strings.CutPrefix(path, tempDir+"/")
++	return ok && name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
++}
++
++// findOwn 在自己网盘里找分享出去的原文件：自己分享的文件百度不让转存，直接下原文件就行。
++func (v *visit) findOwn(ctx context.Context, ts taskSource) (driveFile, error) {
++	for page := 1; page <= 5; page++ {
++		var r struct {
++			Errno int         `json:"errno"`
++			List  []driveFile `json:"list"`
++		}
++		path := fmt.Sprintf("/api/search?recursion=1&order=time&desc=1&num=%d&page=%d&dir=%%2F&key=%s", pageSize, page, url.QueryEscape(ts.Name))
++		if err := v.api(ctx, http.MethodGet, path, nil, &r); err != nil {
++			return driveFile{}, err
++		}
++		for _, f := range r.List {
++			if f.id() == ts.FsID {
++				return f, nil
++			}
++		}
++		if len(r.List) < pageSize {
++			break
++		}
++	}
++	return driveFile{}, errGone
++}
++
++// viaDrive 先转存到自己的网盘，再从自己网盘拿下载地址。
++func (r *Resolver) viaDrive(ctx context.Context, v *visit, ts taskSource) (*engine.Source, error) {
++	engine.ReportPhase(ctx, "正在转存到你的百度网盘（副本会保留，请手动核对清理）")
++	free, _, err := v.quota(ctx)
++	if err == nil && free >= 0 && ts.Size > free {
++		return nil, engine.Permanent(fmt.Errorf("百度网盘空间不足：需要 %.1f MB，剩余 %.1f MB。下载大文件需要先临时转存副本，请清理空间后重试", float64(ts.Size)/(1<<20), float64(free)/(1<<20)))
++	}
++	saved, err := v.save(ctx, ts)
++	if err != nil {
++		return nil, err
++	}
++	// 马上记下来：暂停、出错或软件退出后，都能核对同一副本并继续使用。
++	ts.TempPath, ts.TempFsID, ts.TempOwner = saved.Path, saved.id(), v.acc.UID
++	persist, _ := json.Marshal(ts)
++	if err := engine.PersistSource(ctx, persist); err != nil {
++		return &engine.Source{Persist: persist}, err
++	}
++	engine.ReportPhase(ctx, "正在获取下载地址")
++	src, err := r.fromDrive(ctx, v, ts, ts.TempPath, ts.TempFsID)
++	if err != nil {
++		return &engine.Source{Persist: persist}, err
++	}
++	src.Persist = persist
++	return src, nil
++}
++
++// fromDrive 拿自己网盘里文件的下载地址。
++// 同一个会话里试过「直接下载分享」（sharedownload）以后，百度给自己网盘文件签的地址是坏的
++// （403，31362 sign error，2026-12 实测每次都这样），要换一个新会话再取。
++func (r *Resolver) fromDrive(ctx context.Context, v *visit, ts taskSource, path, fsid string) (*engine.Source, error) {
++	for attempt := 0; ; attempt++ {
++		if v.mixed || attempt > 0 {
++			var err error
++			if v, err = r.visit(ctx, baseURL+"/disk/main"); err != nil {
++				return nil, err
++			}
++		}
++		if ts.TempOwner != "" && ts.TempOwner != v.acc.UID {
++			return nil, engine.Permanent(errors.New("百度网盘账号已切换，请重新添加任务"))
++		}
++		f, err := v.meta(ctx, path, fsid, true)
++		if err != nil {
++			return nil, err
++		}
++		if f.Dlink == "" {
++			return nil, errors.New("百度没有返回下载地址，请稍后重试")
++		}
++		src, err := r.source(ctx, v, ts, f.Dlink, int64(f.Size))
++		var refused *engine.HTTPError
++		if err == nil || attempt > 0 || !errors.As(err, &refused) {
++			return src, err
++		}
++	}
++}
++

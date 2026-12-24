@@ -7,13 +7,18 @@
 - commit：`fb5fca2980622fa8afbbbd8cd6a38bf08c76b6fa`
 - 许可证：GPL-3.0
 
-本插件不改上游源码，按固定 tag 构建两个独立程序：
+本插件按固定 tag 构建两个独立程序，并对 `pan-engine` 的百度适配层应用一个已随仓库提供的最小补丁：
 
 - `pan-engine.exe`：`pan/cmd/pan-engine`，用于网盘分享/队列。
 - `link-core.exe`：用 PyInstaller 打包 `app/core.py` 等无头模块，PySide GUI 不进入包。
 
-对应源码和构建脚本可从上述仓库 tag 与本目录的 `tools/` 取得。修改上游时必须
-同步提供修改后的完整源码。
+补丁：
+
+- [`tools/patches/0001-baidu-client-only-transfer.patch`](tools/patches/0001-baidu-client-only-transfer.patch)
+
+该补丁回移了上游 `v2.9.5` 对百度 2026-12 新返回格式的处理：百度对非会员大文件不再返回网页直链，而是返回客户端专用加密串；补丁识别这种响应，改为临时转存到用户自己的百度网盘后再取下载地址，并在空间不足时给出可读错误。补丁只改 `pan/internal/provider/baidu/`（`download.go`、`transfer.go`、`diag.go`），不改变 `link-core`。
+
+对应源码和构建脚本可从上述仓库 tag 与本目录的 `tools/` 取得。构建时 `build-pan-engine.ps1` 会自动把 `tools/patches/` 下的补丁应用到干净源码快照；修改上游时必须同步提供修改后的完整源码和补丁。
 
 ## 视频依赖
 
