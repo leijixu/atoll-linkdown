@@ -3,7 +3,7 @@
     settings: null,
     runtime: null,
     bili: {login: {state: 'idle'}, account: null, loggedIn: false, checked: false},
-    cloud: {accounts: {}, login: {state: 'idle'}, queryError: '', temp: {}, tempError: ''},
+    cloud: {accounts: {}, login: {state: 'idle'}, queryError: '', temp: {}, tempError: '', tempBusy: false, tempNotice: ''},
     busy: false,
     settingsReady: false,
   };
@@ -184,14 +184,19 @@
         const temp = state.cloud.temp?.baidu || null;
         const tempNode = $(`${prefix}-temp`);
         const refreshButton = $(`${prefix}-temp-refresh`);
+        const cleanButton = $(`${prefix}-temp-clean`);
         tempNode.classList.toggle('hidden', !loggedIn);
         refreshButton.classList.toggle('hidden', !loggedIn);
+        cleanButton.classList.toggle('hidden', !loggedIn || !temp || temp.count <= 0);
+        cleanButton.disabled = state.cloud.tempBusy === true;
+        cleanButton.textContent = state.cloud.tempBusy ? '清理中…' : '清理临时副本';
         if (loggedIn) {
-          tempNode.textContent = temp
+          const notice = state.cloud.tempNotice ? ` ${state.cloud.tempNotice}` : '';
+          tempNode.textContent = (temp
             ? (temp.count > 0
               ? `临时转存副本：${temp.count} 个，${bytes(temp.bytes) || '0 B'}；位置：${temp.path || 'PanDL临时转存（可删除）'}，请到百度网盘手动清理。`
               : '临时转存副本：暂无。')
-            : (state.cloud.tempError || '临时转存副本：读取中…');
+            : (state.cloud.tempError || '临时转存副本：读取中…')) + notice;
         }
       }
       $(`${prefix}-login`).classList.toggle('hidden', running);
@@ -477,6 +482,27 @@
     }
   }
 
+  async function cleanCloudTemp(provider) {
+    if (provider !== 'baidu') return;
+    const temp = state.cloud.temp?.baidu;
+    if (!temp || temp.count <= 0 || state.cloud.tempBusy) return;
+    if (!window.confirm(`清理百度临时转存副本？\n共 ${temp.count} 个，${bytes(temp.bytes) || '0 B'}。\n正在下载/排队任务引用的副本会保留。`)) return;
+    error('');
+    state.cloud.tempBusy = true;
+    state.cloud.tempNotice = '';
+    renderCloud();
+    try {
+      const result = await call('linkdown.cloudCleanTemp', {provider});
+      state.cloud.tempNotice = `已清理 ${result?.removed || 0} 个。`;
+      await refreshCloudTemp(provider);
+    } catch (reason) {
+      error(reason.message || '清理临时副本失败');
+    } finally {
+      state.cloud.tempBusy = false;
+      renderCloud();
+    }
+  }
+
   async function installRuntime() {
     const runtime = state.runtime;
     if (!runtime?.assetId) return;
@@ -539,6 +565,7 @@
   $('cloud-baidu-logout').onclick = () => logoutCloud('baidu');
   $('cloud-baidu-cancel').onclick = cancelCloudLogin;
   $('cloud-baidu-temp-refresh').onclick = () => refreshCloudTemp('baidu');
+  $('cloud-baidu-temp-clean').onclick = () => cleanCloudTemp('baidu');
   $('cloud-quark-login').onclick = () => startCloudLogin('quark');
   $('cloud-quark-logout').onclick = () => logoutCloud('quark');
   $('cloud-quark-cancel').onclick = cancelCloudLogin;

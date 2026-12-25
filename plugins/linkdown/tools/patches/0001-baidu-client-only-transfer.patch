@@ -1,21 +1,31 @@
 diff --git a/pan/cmd/pan-engine/main.go b/pan/cmd/pan-engine/main.go
-index ec51b21f825e6d2332743eeae3cad4a4951bab05..34e592fa834bc1afe7a44fe808f0c298101b4daf 100644
+index ec51b21f825e6d2332743eeae3cad4a4951bab05..b8badb0c5021c1032428d8758186bbab2441e711 100644
 --- a/pan/cmd/pan-engine/main.go
 +++ b/pan/cmd/pan-engine/main.go
-@@ -291,6 +291,8 @@ func (s *server) dispatch(ctx context.Context, method string, p params) (any, er
+@@ -291,6 +291,10 @@ func (s *server) dispatch(ctx context.Context, method string, p params) (any, er
  	// 账号
  	case "accounts":
  		return c.Accounts(), nil
 +	case "baiduTempInfo":
 +		return c.BaiduTempInfo(ctx)
++	case "baiduCleanTemp":
++		return c.BaiduCleanTemp(ctx)
  	case "startQR":
  		return c.StartQRLogin(ctx, p.Provider)
  	case "pollQR":
 diff --git a/pan/internal/core/accounts.go b/pan/internal/core/accounts.go
-index 34721f3022202bcd9b4bf6f16d62c5711f3b5bd2..55fbbebccd3d9dd4428ea214f4c3de7bb210cf87 100644
+index 34721f3022202bcd9b4bf6f16d62c5711f3b5bd2..aeffe75f70fffa64d5f556d22dcd99ccb364db08 100644
 --- a/pan/internal/core/accounts.go
 +++ b/pan/internal/core/accounts.go
-@@ -26,6 +26,13 @@ type AccountView struct {
+@@ -3,6 +3,7 @@ package core
+ import (
+ 	"context"
+ 	"encoding/base64"
++	"encoding/json"
+ 	"errors"
+ 	"fmt"
+ 
+@@ -26,6 +27,13 @@ type AccountView struct {
  	Note         string `json:"note"`     // 补充说明
  }
  
@@ -29,7 +39,7 @@ index 34721f3022202bcd9b4bf6f16d62c5711f3b5bd2..55fbbebccd3d9dd4428ea214f4c3de7b
  // 账号列表里显示的网盘（顺序固定）。
  var accountProviders = []struct{ id, note string }{
  	{share.Pan123, "支持 123云盘 App 或微信扫码登录"},
-@@ -58,6 +65,23 @@ func (c *Core) Accounts() []AccountView {
+@@ -58,6 +66,48 @@ func (c *Core) Accounts() []AccountView {
  	return out
  }
  
@@ -48,6 +58,31 @@ index 34721f3022202bcd9b4bf6f16d62c5711f3b5bd2..55fbbebccd3d9dd4428ea214f4c3de7b
 +		return TempInfoView{}, err
 +	}
 +	return TempInfoView{Count: count, Bytes: bytes, Path: path}, nil
++}
++
++// BaiduCleanTemp 删除未被未完成任务引用的百度临时转存副本。
++func (c *Core) BaiduCleanTemp(ctx context.Context) (int, error) {
++	p := c.providers[share.Baidu]
++	type tempCleaner interface {
++		CleanTemp(context.Context, func() map[string]bool) (int, error)
++	}
++	cleaner, ok := p.(tempCleaner)
++	if !ok {
++		return 0, errors.New("当前网盘引擎不支持清理临时副本")
++	}
++	keep := func() map[string]bool {
++		out := map[string]bool{}
++		for _, raw := range c.Queue.ActiveSources(share.Baidu) {
++			var row struct {
++				TempFsID string `json:"tempFsId"`
++			}
++			if json.Unmarshal(raw, &row) == nil && row.TempFsID != "" {
++				out[row.TempFsID] = true
++			}
++		}
++		return out
++	}
++	return cleaner.CleanTemp(ctx, keep)
 +}
 +
  func (c *Core) loginer(provider string) (account.Loginer, error) {
@@ -531,10 +566,10 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..f7db9d09d0ee21825a2f6905c5a1662c
 +var errClientOnly = errors.New("百度只允许用「百度网盘」客户端下载这个文件")
 diff --git a/pan/internal/provider/baidu/transfer.go b/pan/internal/provider/baidu/transfer.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5f30f0575bb65cdfaeabc50e04aabf54830926e
+index 0000000000000000000000000000000000000000..bb1e3bf40e06498fae8e0d7dd667a3de6db014de
 --- /dev/null
 +++ b/pan/internal/provider/baidu/transfer.go
-@@ -0,0 +1,370 @@
+@@ -0,0 +1,432 @@
 +package baidu
 +
 +import (
@@ -877,6 +912,68 @@ index 0000000000000000000000000000000000000000..b5f30f0575bb65cdfaeabc50e04aabf5
 +	return count, total, tempDir, nil
 +}
 +
++// CleanTemp 删除临时转存目录中未被 keep 引用的文件。
++func (p *Provider) CleanTemp(ctx context.Context, keepFn func() map[string]bool) (int, error) {
++	acc, ok := p.accounts.Get(share.Baidu)
++	if !ok || acc.Cookies["BDUSS"] == "" {
++		return 0, errors.New(needLoginNote)
++	}
++	r := NewResolver(p.client, p.accounts)
++	v, err := r.visit(ctx, baseURL+"/disk/main")
++	if err != nil {
++		return 0, err
++	}
++	files, err := v.list(ctx, tempDir)
++	if errors.Is(err, errGone) {
++		return 0, nil
++	}
++	if err != nil {
++		return 0, err
++	}
++	keep := map[string]bool{}
++	if keepFn != nil {
++		keep = keepFn()
++	}
++	remove := make([]driveFile, 0, len(files))
++	for _, file := range files {
++		if file.Dir == 0 && !keep[file.id()] {
++			remove = append(remove, file)
++		}
++	}
++	if len(remove) == 0 {
++		return 0, nil
++	}
++	deleted, err := v.remove(ctx, remove...)
++	if err != nil {
++		return 0, err
++	}
++	return deleted, nil
++}
++
++// remove 删除自己网盘里的临时文件；只接受临时转存目录下的路径。
++func (v *visit) remove(ctx context.Context, files ...driveFile) (int, error) {
++	var paths []string
++	for _, file := range files {
++		if inTemp(file.Path) {
++			paths = append(paths, file.Path)
++		}
++	}
++	if len(paths) == 0 {
++		return 0, nil
++	}
++	list, _ := json.Marshal(paths)
++	var r struct {
++		Errno int `json:"errno"`
++	}
++	if err := v.api(ctx, http.MethodPost, "/api/filemanager?opera=delete&async=2&onnest=fail", url.Values{"filelist": {string(list)}}, &r); err != nil {
++		return 0, err
++	}
++	if r.Errno != 0 && r.Errno != -9 {
++		return 0, fmt.Errorf("删除百度临时副本失败（错误码 %d）", r.Errno)
++	}
++	return len(paths), nil
++}
++
 +// fromDrive 拿自己网盘里文件的下载地址。
 +// 同一个会话里试过「直接下载分享」（sharedownload）以后，百度给自己网盘文件签的地址是坏的
 +// （403，31362 sign error，2026-12 实测每次都这样），要换一个新会话再取。
@@ -905,3 +1002,28 @@ index 0000000000000000000000000000000000000000..b5f30f0575bb65cdfaeabc50e04aabf5
 +		}
 +	}
 +}
+diff --git a/pan/internal/queue/manager.go b/pan/internal/queue/manager.go
+index e7a12456b9989e98a96646f312c04884566c4d96..4fb6499ec08ca5f41747c687687ccf34a88d16b7 100644
+--- a/pan/internal/queue/manager.go
++++ b/pan/internal/queue/manager.go
+@@ -296,6 +296,20 @@ func (m *Manager) List() []TaskView {
+ 	return out
+ }
+ 
++// ActiveSources 返回某平台尚未完成任务的原始平台信息（清理临时副本时用来避让）。
++func (m *Manager) ActiveSources(provider string) []json.RawMessage {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	out := make([]json.RawMessage, 0)
++	for _, id := range m.order {
++		t := m.tasks[id]
++		if t != nil && t.Provider == provider && t.Status != StatusCompleted {
++			out = append(out, t.Source)
++		}
++	}
++	return out
++}
++
+ // Get 返回一个任务。
+ func (m *Manager) Get(id string) (TaskView, error) {
+ 	m.mu.Lock()

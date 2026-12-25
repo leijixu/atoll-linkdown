@@ -5,7 +5,7 @@ Atoll 插件适配层，调用两个本机 sidecar。当前接入“视频 + Meg
 - `service/pan-engine.exe`：网盘分享引擎。已接入 Mega 公开分享，以及百度网盘/夸克网盘的分享打开、子目录浏览、二维码登录与文件/文件夹队列下载；百度/夸克已完成扫码登录后的真实下载验证（百度大文件转存回退需账号有余量）。123云盘、磁力、Telegram 未接入页面或命令。
 - `service/link-core.exe`：上游视频解析/下载核心的无头构建。
 - `service/ffmpeg/`（可选）：完整包可随附 gpl-shared 构建的 `ffmpeg.exe`、`ffprobe.exe` 和运行库；`0.2.0` npm 候选包不分发该目录，后续改为首次按 SHA-256 下载到插件数据目录。`ffmpeg-runtime.mjs` 提供安装器和校验逻辑（断点续传校验 `Content-Range`、有限重试、安装锁心跳与过期接管），backend 提供 `linkdown.runtimeStatus` / `linkdown.runtimeInstall`，页面显示状态和进度，link-core 接受 `--ffmpeg-dir`。
-- 设置视图：内嵌在 `page.html`，由 `settings.js` 控制显隐；通用、B 站、网盘账号（百度/夸克扫码登录）和高级设置通过 backend 持久化到插件数据目录，支持自动分文件夹、封面/字幕/弹幕保存及 B 站弹幕烧录；百度网盘设置会显示临时转存副本数量和大小。
+- 设置视图：内嵌在 `page.html`，由 `settings.js` 控制显隐；通用、B 站、网盘账号（百度/夸克扫码登录）和高级设置通过 backend 持久化到插件数据目录，支持自动分文件夹、封面/字幕/弹幕保存及 B 站弹幕烧录；百度网盘设置会显示临时转存副本数量和大小，并支持确认后清理。
 - 输入区：主操作（识别 / 解析 / 粘贴）、下载目录、快捷入口分区；支持从剪贴板一键粘贴，并统一空输入 / 加载中 / 失败提示。
 - 错误提示：解析失败按登录 / 不可用 / 网络 / 地区归类显示；任务失败可点「重试」，队列条目同样显示归类标签。
 - 浏览器 Cookie：`从浏览器读取 Cookie` 支持 Edge/Chrome/Firefox 等；读取 Firefox/Opera Cookie 时临时使用真实 `%APPDATA%`（不改变插件数据目录隔离）。

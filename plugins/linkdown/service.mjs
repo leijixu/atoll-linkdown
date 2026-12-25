@@ -1248,6 +1248,13 @@ export function createLinkdownService({
     };
   }
 
+  async function cleanCloudTemp(provider) {
+    const id = normalizeCloudProvider(provider);
+    if (id !== 'baidu') return {provider: id, removed: 0};
+    const removed = await panCall('baiduCleanTemp', {}, 60000);
+    return {provider: id, removed: Math.max(0, Math.floor(Number(removed) || 0))};
+  }
+
   function cancelCloudRequests() {
     const startId = cloudStartRequestId;
     const pollId = cloudPollRequestId;
@@ -1857,6 +1864,7 @@ export function createLinkdownService({
     listTasks,
     cloudAccounts,
     cloudTempInfo,
+    cleanCloudTemp,
     cloudLoginStatus,
     startCloudLogin,
     cancelCloudLogin,

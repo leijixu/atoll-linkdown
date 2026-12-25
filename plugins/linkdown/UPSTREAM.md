@@ -16,7 +16,7 @@
 
 - [`tools/patches/0001-baidu-client-only-transfer.patch`](tools/patches/0001-baidu-client-only-transfer.patch)
 
-该补丁回移了上游 `v2.9.5` 对百度 2026-12 新返回格式的处理：百度对非会员大文件不再返回网页直链，而是返回客户端专用加密串；补丁识别这种响应，改为临时转存到用户自己的百度网盘后再取下载地址，并在空间不足时给出可读错误。补丁还给同一账号的“额度检查 + 转存”加了串行锁，并提供临时副本数量统计。补丁改 `pan/internal/provider/baidu/`（`download.go`、`transfer.go`、`diag.go`）、`pan/internal/core/accounts.go` 和 `pan/cmd/pan-engine/main.go`，不改变 `link-core`。
+该补丁回移了上游 `v2.9.5` 对百度 2026-12 新返回格式的处理：百度对非会员大文件不再返回网页直链，而是返回客户端专用加密串；补丁识别这种响应，改为临时转存到用户自己的百度网盘后再取下载地址，并在空间不足时给出可读错误。补丁还给同一账号的“额度检查 + 转存”加了串行锁，并提供临时副本统计和确认后的清理接口。补丁改 `pan/internal/provider/baidu/`（`download.go`、`transfer.go`、`diag.go`）、`pan/internal/core/accounts.go`、`pan/internal/queue/manager.go` 和 `pan/cmd/pan-engine/main.go`，不改变 `link-core`。
 
 对应源码和构建脚本可从上述仓库 tag 与本目录的 `tools/` 取得。构建时 `build-pan-engine.ps1` 会自动把 `tools/patches/` 下的补丁应用到干净源码快照；修改上游时必须同步提供修改后的完整源码和补丁。
 
