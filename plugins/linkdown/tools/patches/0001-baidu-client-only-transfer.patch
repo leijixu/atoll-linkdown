@@ -1,3 +1,58 @@
+diff --git a/pan/cmd/pan-engine/main.go b/pan/cmd/pan-engine/main.go
+index ec51b21f825e6d2332743eeae3cad4a4951bab05..34e592fa834bc1afe7a44fe808f0c298101b4daf 100644
+--- a/pan/cmd/pan-engine/main.go
++++ b/pan/cmd/pan-engine/main.go
+@@ -291,6 +291,8 @@ func (s *server) dispatch(ctx context.Context, method string, p params) (any, er
+ 	// 账号
+ 	case "accounts":
+ 		return c.Accounts(), nil
++	case "baiduTempInfo":
++		return c.BaiduTempInfo(ctx)
+ 	case "startQR":
+ 		return c.StartQRLogin(ctx, p.Provider)
+ 	case "pollQR":
+diff --git a/pan/internal/core/accounts.go b/pan/internal/core/accounts.go
+index 34721f3022202bcd9b4bf6f16d62c5711f3b5bd2..55fbbebccd3d9dd4428ea214f4c3de7bb210cf87 100644
+--- a/pan/internal/core/accounts.go
++++ b/pan/internal/core/accounts.go
+@@ -26,6 +26,13 @@ type AccountView struct {
+ 	Note         string `json:"note"`     // 补充说明
+ }
+ 
++// TempInfoView 是网盘临时转存副本的统计。
++type TempInfoView struct {
++	Count int    `json:"count"`
++	Bytes int64  `json:"bytes"`
++	Path  string `json:"path"`
++}
++
+ // 账号列表里显示的网盘（顺序固定）。
+ var accountProviders = []struct{ id, note string }{
+ 	{share.Pan123, "支持 123云盘 App 或微信扫码登录"},
+@@ -58,6 +65,23 @@ func (c *Core) Accounts() []AccountView {
+ 	return out
+ }
+ 
++// BaiduTempInfo 返回百度网盘临时转存目录里的副本数量。
++func (c *Core) BaiduTempInfo(ctx context.Context) (TempInfoView, error) {
++	p := c.providers[share.Baidu]
++	type tempInfoer interface {
++		TempInfo(context.Context) (int, int64, string, error)
++	}
++	t, ok := p.(tempInfoer)
++	if !ok {
++		return TempInfoView{}, errors.New("当前网盘引擎不支持临时副本统计")
++	}
++	count, bytes, path, err := t.TempInfo(ctx)
++	if err != nil {
++		return TempInfoView{}, err
++	}
++	return TempInfoView{Count: count, Bytes: bytes, Path: path}, nil
++}
++
+ func (c *Core) loginer(provider string) (account.Loginer, error) {
+ 	l := c.loginers[provider]
+ 	if l == nil {
 diff --git a/pan/internal/provider/baidu/diag.go b/pan/internal/provider/baidu/diag.go
 new file mode 100644
 index 0000000000000000000000000000000000000000..3d069d23b0d56cb95e4ad96988539b5779f2841c
@@ -77,7 +132,7 @@ index 0000000000000000000000000000000000000000..3d069d23b0d56cb95e4ad96988539b57
 +	return fmt.Errorf("百度返回了无法识别的数据（%s，HTTP %d，页面「%s」）", path, resp.StatusCode, title)
 +}
 diff --git a/pan/internal/provider/baidu/download.go b/pan/internal/provider/baidu/download.go
-index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e60896011240 100644
+index 147189ea4c3843e38434446f96f6938cf3d2a60c..f7db9d09d0ee21825a2f6905c5a1662c95cd9951 100644
 --- a/pan/internal/provider/baidu/download.go
 +++ b/pan/internal/provider/baidu/download.go
 @@ -6,10 +6,12 @@ import (
@@ -93,7 +148,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  
  	"pandl/internal/account"
  	"pandl/internal/engine"
-@@ -18,32 +20,43 @@ import (
+@@ -18,32 +20,44 @@ import (
  
  const needLoginNote = "百度网盘需要登录后才能下载，请先扫码登录"
  
@@ -126,9 +181,10 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  	noRedirect *http.Client
  	accounts   *account.Store
 +
-+	mu       sync.Mutex
-+	dirReady string           // 哪个账号的临时文件夹已经建好了
-+	refused  map[string]int64 // 账号 → 百度不给直接下的最小的文件大小：比它大的不用再试，直接转存
++	mu         sync.Mutex
++	dirReady   string           // 哪个账号的临时文件夹已经建好了
++	refused    map[string]int64 // 账号 → 百度不给直接下的最小的文件大小：比它大的不用再试，直接转存
++	transferMu sync.Mutex       // 同一账号的额度和转存串行执行，避免多个大文件同时通过额度检查
  }
  
  // NewResolver 创建百度下载地址解析器。
@@ -140,7 +196,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  }
  
  // sharedownload 的错误码。
-@@ -64,58 +77,136 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
+@@ -64,58 +78,136 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
  	if err := json.Unmarshal(raw, &ts); err != nil {
  		return nil, engine.Permanent(fmt.Errorf("任务数据损坏：%w", err))
  	}
@@ -303,7 +359,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  	var tc struct {
  		Errno int `json:"errno"`
  		Data  struct {
-@@ -125,18 +216,18 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
+@@ -125,18 +217,18 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
  	}
  	u := fmt.Sprintf("%s/share/tplconfig?surl=%s&fields=sign,timestamp&channel=chunlei&web=1&app_id=250528&clienttype=0",
  		baseURL, url.QueryEscape(ts.Surl))
@@ -328,7 +384,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  	extra, _ := json.Marshal(map[string]string{"sekey": sekey})
  	form := url.Values{
  		"encrypt": {"0"}, "extra": {string(extra)}, "fid_list": {"[" + ts.FsID + "]"},
-@@ -144,39 +235,39 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
+@@ -144,39 +236,39 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
  	}
  	q := url.Values{
  		"app_id": {"250528"}, "channel": {"chunlei"}, "clienttype": {"0"}, "web": {"1"},
@@ -383,7 +439,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  		}
  		msg, known := shareDownloadErrors[sd.Errno]
  		if !known {
-@@ -187,28 +278,45 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
+@@ -187,28 +279,45 @@ func (r *Resolver) Resolve(ctx context.Context, raw json.RawMessage, refresh boo
  		}
  		err := fmt.Errorf("百度网盘：%s（错误码 %d）", msg, sd.Errno)
  		if sd.Errno == 112 { // 签名过期：重试会重新取签名
@@ -440,7 +496,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  		src.MaxConns = 1 // 非会员本来就被百度限速，多连接还容易触发风控
  	}
  	setVerify(ctx, r.client, src)
-@@ -279,7 +387,7 @@ func (r *Resolver) do(ctx context.Context, c *http.Client, method, u string, for
+@@ -279,7 +388,7 @@ func (r *Resolver) do(ctx context.Context, c *http.Client, method, u string, for
  		return err
  	}
  	if err := json.Unmarshal(data, out); err != nil {
@@ -449,7 +505,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  	}
  	return nil
  }
-@@ -300,7 +408,7 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
+@@ -300,7 +409,7 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
  			lastErr = err
  			continue
  		}
@@ -458,7 +514,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  		resp.Body.Close()
  		switch {
  		case resp.StatusCode >= 300 && resp.StatusCode < 400:
-@@ -311,6 +419,7 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
+@@ -311,6 +420,7 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
  			return dlink, agent, nil // dlink 本身就能直接下载
  		default:
  			lastErr = &engine.HTTPError{Code: resp.StatusCode, Status: resp.Status}
@@ -466,7 +522,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
  		}
  	}
  	if lastErr == nil {
-@@ -318,3 +427,6 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
+@@ -318,3 +428,6 @@ func (r *Resolver) realLink(ctx context.Context, dlink, cookie string) (string,
  	}
  	return "", "", fmt.Errorf("获取百度真实下载地址失败：%w", lastErr)
  }
@@ -475,10 +531,10 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..53dab449c2e6f72963820dbf8d53e608
 +var errClientOnly = errors.New("百度只允许用「百度网盘」客户端下载这个文件")
 diff --git a/pan/internal/provider/baidu/transfer.go b/pan/internal/provider/baidu/transfer.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c6f465e21716a02bdcdc37334259e7c2b1586eb
+index 0000000000000000000000000000000000000000..b5f30f0575bb65cdfaeabc50e04aabf54830926e
 --- /dev/null
 +++ b/pan/internal/provider/baidu/transfer.go
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,370 @@
 +package baidu
 +
 +import (
@@ -759,11 +815,7 @@ index 0000000000000000000000000000000000000000..0c6f465e21716a02bdcdc37334259e7c
 +// viaDrive 先转存到自己的网盘，再从自己网盘拿下载地址。
 +func (r *Resolver) viaDrive(ctx context.Context, v *visit, ts taskSource) (*engine.Source, error) {
 +	engine.ReportPhase(ctx, "正在转存到你的百度网盘（副本会保留，请手动核对清理）")
-+	free, _, err := v.quota(ctx)
-+	if err == nil && free >= 0 && ts.Size > free {
-+		return nil, engine.Permanent(fmt.Errorf("百度网盘空间不足：需要 %.1f MB，剩余 %.1f MB。下载大文件需要先临时转存副本，请清理空间后重试", float64(ts.Size)/(1<<20), float64(free)/(1<<20)))
-+	}
-+	saved, err := v.save(ctx, ts)
++	saved, err := r.saveSerial(ctx, v, ts)
 +	if err != nil {
 +		return nil, err
 +	}
@@ -780,6 +832,49 @@ index 0000000000000000000000000000000000000000..0c6f465e21716a02bdcdc37334259e7c
 +	}
 +	src.Persist = persist
 +	return src, nil
++}
++
++// saveSerial 串行执行“查额度 + 转存”，避免同一账号同时开多个大文件时超额。
++func (r *Resolver) saveSerial(ctx context.Context, v *visit, ts taskSource) (driveFile, error) {
++	r.transferMu.Lock()
++	defer r.transferMu.Unlock()
++	free, _, err := v.quota(ctx)
++	if err == nil && free >= 0 && ts.Size > free {
++		return driveFile{}, engine.Permanent(fmt.Errorf("百度网盘空间不足：需要 %.1f MB，剩余 %.1f MB。下载大文件需要先临时转存副本，请清理空间后重试", float64(ts.Size)/(1<<20), float64(free)/(1<<20)))
++	}
++	return v.save(ctx, ts)
++}
++
++// TempInfo 返回自己网盘临时转存目录里的副本数量和总字节数。
++func (p *Provider) TempInfo(ctx context.Context) (int, int64, string, error) {
++	acc, ok := p.accounts.Get(share.Baidu)
++	if !ok || acc.Cookies["BDUSS"] == "" {
++		return 0, 0, tempDir, errors.New(needLoginNote)
++	}
++	r := NewResolver(p.client, p.accounts)
++	v, err := r.visit(ctx, baseURL+"/disk/main")
++	if err != nil {
++		return 0, 0, tempDir, err
++	}
++	files, err := v.list(ctx, tempDir)
++	if errors.Is(err, errGone) {
++		return 0, 0, tempDir, nil
++	}
++	if err != nil {
++		return 0, 0, tempDir, err
++	}
++	count := 0
++	var total int64
++	for _, file := range files {
++		if file.Dir != 0 {
++			continue
++		}
++		count++
++		if file.Size > 0 {
++			total += int64(file.Size)
++		}
++	}
++	return count, total, tempDir, nil
 +}
 +
 +// fromDrive 拿自己网盘里文件的下载地址。
@@ -810,4 +905,3 @@ index 0000000000000000000000000000000000000000..0c6f465e21716a02bdcdc37334259e7c
 +		}
 +	}
 +}
-+

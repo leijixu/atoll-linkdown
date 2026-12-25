@@ -1236,6 +1236,18 @@ export function createLinkdownService({
     return (Array.isArray(rows) ? rows : []).map(publicCloudAccount).filter(Boolean);
   }
 
+  async function cloudTempInfo(provider) {
+    const id = normalizeCloudProvider(provider);
+    if (id !== 'baidu') return {provider: id, count: 0, bytes: 0, path: ''};
+    const row = await panCall('baiduTempInfo', {}, 30000);
+    return {
+      provider: id,
+      count: Math.max(0, Math.floor(Number(row?.count) || 0)),
+      bytes: Math.max(0, Math.floor(Number(row?.bytes) || 0)),
+      path: String(row?.path || ''),
+    };
+  }
+
   function cancelCloudRequests() {
     const startId = cloudStartRequestId;
     const pollId = cloudPollRequestId;
@@ -1844,6 +1856,7 @@ export function createLinkdownService({
     addShareTasks,
     listTasks,
     cloudAccounts,
+    cloudTempInfo,
     cloudLoginStatus,
     startCloudLogin,
     cancelCloudLogin,

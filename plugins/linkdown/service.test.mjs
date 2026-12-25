@@ -1169,6 +1169,9 @@ test('百度/夸克网盘账号与扫码登录轮询', async () => {
             {provider: 'mega', providerName: 'Mega', loggedIn: false},
           ];
         }
+        if (message.method === 'baiduTempInfo') {
+          return {count: 2, bytes: 12345, path: '/PanDL临时转存（可删除）'};
+        }
         if (message.method === 'startQR') {
           return {id: `${message.params.provider}-qr`, image: 'data:image/png;base64,QQ==', hint: `请用 ${message.params.provider} 扫码`};
         }
@@ -1200,6 +1203,10 @@ test('百度/夸克网盘账号与扫码登录轮询', async () => {
     assert.equal('cookies' in service.cloudLoginStatus().account, false);
     assert.equal('token' in service.cloudLoginStatus().account, false);
     assert.equal((await service.cloudAccounts())[0].loggedIn, true);
+    assert.deepEqual(await service.cloudTempInfo('baidu'), {
+      provider: 'baidu', count: 2, bytes: 12345, path: '/PanDL临时转存（可删除）',
+    });
+    assert.deepEqual(await service.cloudTempInfo('quark'), {provider: 'quark', count: 0, bytes: 0, path: ''});
     assert.throws(() => service.startCloudLogin('mega'), /不支持的网盘/);
 
     const loggedOut = await service.logoutCloud('baidu');

@@ -45,6 +45,7 @@ createPlugin({
     'linkdown.closeShare': params => service.closeShare(String(params.sessionId ?? '')),
     'linkdown.addShareTasks': params => service.addShareTasks(params.sessionId, params.entries, String(params.saveDir ?? '')),
     'linkdown.cloudAccounts': () => service.cloudAccounts(),
+    'linkdown.cloudTempInfo': params => service.cloudTempInfo(String(params.provider ?? '')),
     'linkdown.cloudLoginStart': params => service.startCloudLogin(String(params.provider ?? '')),
     'linkdown.cloudLoginStatus': () => service.cloudLoginStatus(),
     'linkdown.cloudLoginCancel': () => service.cancelCloudLogin(),

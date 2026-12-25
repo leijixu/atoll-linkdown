@@ -57,6 +57,9 @@ if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $snapshotZip)) { throw 
 Expand-Archive -LiteralPath $snapshotZip -DestinationPath $snapshot -Force
 Remove-Item -LiteralPath $snapshotZip -Force
 
+& git -C $snapshot init -q
+& git -C $snapshot add -A
+& git -C $snapshot -c user.name=build -c user.email=build@local commit -qm baseline
 if (Test-Path -LiteralPath $PatchRoot) {
   $patches = @(Get-ChildItem -LiteralPath $PatchRoot -Filter '*.patch' | Sort-Object Name)
   if ($patches.Count -eq 0) { throw "补丁目录为空，拒绝构建未打补丁的 pan-engine：$PatchRoot" }
@@ -69,6 +72,8 @@ if (Test-Path -LiteralPath $PatchRoot) {
     if ($LASTEXITCODE -ne 0) { throw "应用上游补丁失败：$($patch.Name)" }
     Write-Host "PATCH  : $($patch.Name)"
   }
+  $dirty = (& git -C $snapshot status --porcelain 2>$null | Out-String).Trim()
+  if (-not $dirty) { throw "补丁应用后源码没有任何变化，拒绝构建：$PatchRoot" }
 } else {
   throw "补丁目录不存在，拒绝构建未打补丁的 pan-engine：$PatchRoot"
 }

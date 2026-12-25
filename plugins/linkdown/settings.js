@@ -3,7 +3,7 @@
     settings: null,
     runtime: null,
     bili: {login: {state: 'idle'}, account: null, loggedIn: false, checked: false},
-    cloud: {accounts: {}, login: {state: 'idle'}, queryError: ''},
+    cloud: {accounts: {}, login: {state: 'idle'}, queryError: '', temp: {}, tempError: ''},
     busy: false,
     settingsReady: false,
   };
@@ -180,6 +180,20 @@
       $(`${prefix}-status`).textContent = text;
       $(`${prefix}-note`).textContent = account?.note || cloudDefaultNotes[provider];
       $(`${prefix}-error`).textContent = active && ['error', 'expired'].includes(login.state) ? (login.error || '') : '';
+      if (provider === 'baidu') {
+        const temp = state.cloud.temp?.baidu || null;
+        const tempNode = $(`${prefix}-temp`);
+        const refreshButton = $(`${prefix}-temp-refresh`);
+        tempNode.classList.toggle('hidden', !loggedIn);
+        refreshButton.classList.toggle('hidden', !loggedIn);
+        if (loggedIn) {
+          tempNode.textContent = temp
+            ? (temp.count > 0
+              ? `临时转存副本：${temp.count} 个，${bytes(temp.bytes) || '0 B'}；位置：${temp.path || 'PanDL临时转存（可删除）'}，请到百度网盘手动清理。`
+              : '临时转存副本：暂无。')
+            : (state.cloud.tempError || '临时转存副本：读取中…');
+        }
+      }
       $(`${prefix}-login`).classList.toggle('hidden', running);
       $(`${prefix}-login`).textContent = loggedIn ? '重新扫码' : '扫码登录';
       $(`${prefix}-logout`).classList.toggle('hidden', running || !loggedIn);
@@ -220,6 +234,18 @@
       const rows = await call('linkdown.cloudAccounts');
       state.cloud.accounts = Object.fromEntries((Array.isArray(rows) ? rows : []).map(row => [row.provider, row]));
       state.cloud.queryError = '';
+      if (state.cloud.accounts.baidu?.loggedIn) {
+        try {
+          state.cloud.temp = {...state.cloud.temp, baidu: await call('linkdown.cloudTempInfo', {provider: 'baidu'})};
+          state.cloud.tempError = '';
+        } catch (reason) {
+          state.cloud.tempError = reason?.message || '临时副本读取失败';
+        }
+      } else {
+        const {baidu, ...rest} = state.cloud.temp || {};
+        state.cloud.temp = rest;
+        state.cloud.tempError = '';
+      }
     } catch (reason) {
       state.cloud.queryError = reason?.message || '网盘账号状态读取失败';
     }
@@ -425,10 +451,29 @@
     try {
       const rows = await call('linkdown.cloudLogout', {provider});
       state.cloud.accounts = Object.fromEntries((Array.isArray(rows) ? rows : []).map(row => [row.provider, row]));
+      if (provider === 'baidu') {
+        const {baidu, ...rest} = state.cloud.temp || {};
+        state.cloud.temp = rest;
+        state.cloud.tempError = '';
+      }
       if (state.cloud.login?.provider === provider) state.cloud.login = {state: 'idle'};
       renderCloud();
     } catch (reason) {
       error(reason.message);
+    }
+  }
+
+  async function refreshCloudTemp(provider) {
+    if (provider !== 'baidu') return;
+    error('');
+    try {
+      const row = await call('linkdown.cloudTempInfo', {provider});
+      state.cloud.temp = {...state.cloud.temp, [provider]: row};
+      state.cloud.tempError = '';
+      renderCloud();
+    } catch (reason) {
+      state.cloud.tempError = reason.message || '临时副本读取失败';
+      renderCloud();
     }
   }
 
@@ -493,6 +538,7 @@
   $('cloud-baidu-login').onclick = () => startCloudLogin('baidu');
   $('cloud-baidu-logout').onclick = () => logoutCloud('baidu');
   $('cloud-baidu-cancel').onclick = cancelCloudLogin;
+  $('cloud-baidu-temp-refresh').onclick = () => refreshCloudTemp('baidu');
   $('cloud-quark-login').onclick = () => startCloudLogin('quark');
   $('cloud-quark-logout').onclick = () => logoutCloud('quark');
   $('cloud-quark-cancel').onclick = cancelCloudLogin;
