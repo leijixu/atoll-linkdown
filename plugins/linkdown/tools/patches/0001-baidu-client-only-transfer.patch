@@ -566,7 +566,7 @@ index 147189ea4c3843e38434446f96f6938cf3d2a60c..f7db9d09d0ee21825a2f6905c5a1662c
 +var errClientOnly = errors.New("百度只允许用「百度网盘」客户端下载这个文件")
 diff --git a/pan/internal/provider/baidu/transfer.go b/pan/internal/provider/baidu/transfer.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..bb1e3bf40e06498fae8e0d7dd667a3de6db014de
+index 0000000000000000000000000000000000000000..7e1df50c2b95bba61e443b4bd1efbe9c460cffb1
 --- /dev/null
 +++ b/pan/internal/provider/baidu/transfer.go
 @@ -0,0 +1,432 @@
@@ -682,7 +682,7 @@ index 0000000000000000000000000000000000000000..bb1e3bf40e06498fae8e0d7dd667a3de
 +// list 列出自己网盘的一个文件夹；文件夹不存在时返回 errGone。
 +func (v *visit) list(ctx context.Context, dir string) ([]driveFile, error) {
 +	var out []driveFile
-+	for page := 1; page < 100; page++ {
++	for page := 1; page <= 1000; page++ {
 +		var r struct {
 +			Errno int         `json:"errno"`
 +			List  []driveFile `json:"list"`
@@ -701,10 +701,10 @@ index 0000000000000000000000000000000000000000..bb1e3bf40e06498fae8e0d7dd667a3de
 +		}
 +		out = append(out, r.List...)
 +		if len(r.List) < pageSize {
-+			break
++			return out, nil
 +		}
 +	}
-+	return out, nil
++	return nil, errors.New("百度网盘文件夹分页过多，无法完整读取")
 +}
 +
 +// quota 返回网盘还剩多少空间、一共多少。
@@ -1003,21 +1003,26 @@ index 0000000000000000000000000000000000000000..bb1e3bf40e06498fae8e0d7dd667a3de
 +	}
 +}
 diff --git a/pan/internal/queue/manager.go b/pan/internal/queue/manager.go
-index e7a12456b9989e98a96646f312c04884566c4d96..4fb6499ec08ca5f41747c687687ccf34a88d16b7 100644
+index e7a12456b9989e98a96646f312c04884566c4d96..de05cf0246c3fdd4615c95def50418b4523cf462 100644
 --- a/pan/internal/queue/manager.go
 +++ b/pan/internal/queue/manager.go
-@@ -296,6 +296,20 @@ func (m *Manager) List() []TaskView {
+@@ -296,6 +296,25 @@ func (m *Manager) List() []TaskView {
  	return out
  }
  
-+// ActiveSources 返回某平台尚未完成任务的原始平台信息（清理临时副本时用来避让）。
++// ActiveSources 返回某平台仍会继续使用临时文件的任务信息（清理临时副本时用来避让）。
++// 排队、下载、暂停以及等待自动重试的任务会保留副本；普通失败任务会在下次手动重试时重新转存。
 +func (m *Manager) ActiveSources(provider string) []json.RawMessage {
 +	m.mu.Lock()
 +	defer m.mu.Unlock()
 +	out := make([]json.RawMessage, 0)
 +	for _, id := range m.order {
 +		t := m.tasks[id]
-+		if t != nil && t.Provider == provider && t.Status != StatusCompleted {
++		if t == nil || t.Provider != provider {
++			continue
++		}
++		if t.Status == StatusQueued || t.Status == StatusRunning || t.Status == StatusPaused ||
++			(t.Status == StatusFailed && t.RetryAt != 0) {
 +			out = append(out, t.Source)
 +		}
 +	}

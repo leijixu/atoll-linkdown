@@ -1227,6 +1227,76 @@ test('百度/夸克网盘账号与扫码登录轮询', async () => {
   }
 });
 
+test('网盘任务支持暂停继续取消并写入下载记录', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-pan-tasks-'));
+  const calls = [];
+  const downloadDir = path.join(data, 'downloads');
+  let tasks = [{
+    id: 'pan-1', provider: 'baidu', name: 'sample.bin', saveDir: downloadDir,
+    filePath: path.join(downloadDir, 'sample.bin'), size: 10, downloaded: 10,
+    status: 'failed', phase: '', error: 'boom', speed: 0, eta: -1,
+    createdAt: Date.now(), finishedAt: Date.now(), verified: 'MD5',
+  }];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: downloadDir,
+      spawnImpl: () => makePanChild(message => {
+        calls.push(message.method);
+        if (message.method === 'listTasks') return tasks;
+        if (message.method === 'pause') {
+          tasks[0].status = 'paused';
+          return null;
+        }
+        if (message.method === 'resume') {
+          tasks[0].status = 'queued';
+          return null;
+        }
+        if (message.method === 'removeMany') {
+          tasks = [];
+          return null;
+        }
+        return null;
+      }),
+    });
+    await service.start();
+    const rows = await service.listTasks();
+    assert.equal(rows.length, 1);
+    const history = service.view().history;
+    assert.equal(history[0].kind, 'pan');
+    assert.equal(history[0].taskId, 'pan-1');
+    assert.equal(history[0].state, 'error');
+    assert.equal(history[0].filepath, path.join(downloadDir, 'sample.bin'));
+
+    await service.retryDownload(history[0].id);
+    assert.equal(tasks[0].status, 'queued');
+    tasks[0].status = 'completed';
+    tasks[0].error = '';
+    await service.listTasks();
+    assert.equal(service.view().history[0].state, 'done');
+    await service.listTasks();
+    assert.equal(service.view().history.length, 1);
+    tasks[0].status = 'failed';
+    tasks[0].error = 'spurious';
+    await service.listTasks();
+    assert.equal(service.view().history[0].state, 'done');
+
+    await service.pausePanTask('pan-1');
+    assert.equal(tasks[0].status, 'paused');
+    await service.resumePanTask('pan-1');
+    assert.equal(tasks[0].status, 'queued');
+    await service.cancelPanTask('pan-1');
+    assert.equal(tasks.length, 0);
+    assert.ok(calls.includes('pause'));
+    assert.ok(calls.includes('resume'));
+    assert.ok(calls.includes('removeMany'));
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
 test('网盘扫码登录可取消并停止后台轮询', async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-cloud-cancel-'));
   let polls = 0;

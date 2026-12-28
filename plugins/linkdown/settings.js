@@ -486,7 +486,7 @@
     if (provider !== 'baidu') return;
     const temp = state.cloud.temp?.baidu;
     if (!temp || temp.count <= 0 || state.cloud.tempBusy) return;
-    if (!window.confirm(`清理百度临时转存副本？\n共 ${temp.count} 个，${bytes(temp.bytes) || '0 B'}。\n正在下载/排队任务引用的副本会保留。`)) return;
+    if (!window.confirm(`清理百度临时转存副本？\n共 ${temp.count} 个，${bytes(temp.bytes) || '0 B'}。\n排队、下载或暂停任务引用的副本会保留；失败任务重试时会重新转存。`)) return;
     error('');
     state.cloud.tempBusy = true;
     state.cloud.tempNotice = '';

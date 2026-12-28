@@ -346,8 +346,8 @@ function renderHistory() {
       <div class="queue-actions">
         <button data-history-action="folder" data-id="${esc(row.id)}" data-focus-key="history-folder-${esc(row.id)}">打开目录</button>
         ${row.filepath ? `<button data-history-action="file" data-id="${esc(row.id)}" data-focus-key="history-file-${esc(row.id)}">打开文件</button>` : ''}
-        <button data-history-action="copy" data-id="${esc(row.id)}" data-focus-key="history-copy-${esc(row.id)}">复制链接</button>
-        <button data-history-action="retry" data-id="${esc(row.id)}" data-focus-key="history-retry-${esc(row.id)}">${row.state === 'error' ? '重试' : '重新下载'}</button>
+        ${row.url ? `<button data-history-action="copy" data-id="${esc(row.id)}" data-focus-key="history-copy-${esc(row.id)}">复制链接</button>` : ''}
+        ${row.kind !== 'pan' || row.state === 'error' ? `<button data-history-action="retry" data-id="${esc(row.id)}" data-focus-key="history-retry-${esc(row.id)}">${row.state === 'error' ? '重试' : '重新下载'}</button>` : ''}
         <button data-history-action="delete" data-id="${esc(row.id)}" data-focus-key="history-delete-${esc(row.id)}">删除</button>
       </div>
       <span class="queue-meta">${row.state === 'done' ? '完成' : '失败'}${size ? ` · ${size}` : ''}${finished ? ` · ${esc(finished)}` : ''}</span>
@@ -500,7 +500,20 @@ function render() {
   if (state.panTasks.length) {
     replaceEntries('pan-tasks', state.panTasks.map(task => {
       const pct = task.size > 0 ? Math.round(task.downloaded / task.size * 100) : 0;
-      return `<div class="entry"><span>${esc(task.name)}</span><small>${esc(task.status)} ${pct}%${task.error ? ` · ${esc(task.error)}` : ''}</small></div>`;
+      const label = {queued: '排队中', running: '下载中', paused: '已暂停', completed: '已完成', failed: '失败'}[task.status] || task.status;
+      const active = ['queued', 'running'].includes(task.status);
+      const retry = ['paused', 'failed'].includes(task.status);
+      const cancel = !['completed', 'cancelled'].includes(task.status);
+      const speed = task.speed > 0 ? `${bytes(task.speed)}/s` : '';
+      return `<div class="entry pan-entry">
+        <span class="queue-title">${esc(task.name || task.id)}</span>
+        <div class="queue-actions">
+          ${active ? `<button data-pan-action="pause" data-id="${esc(task.id)}">暂停</button>` : ''}
+          ${retry ? `<button data-pan-action="resume" data-id="${esc(task.id)}">${task.status === 'failed' ? '重试' : '继续'}</button>` : ''}
+          ${cancel ? `<button data-pan-action="cancel" data-id="${esc(task.id)}">取消</button>` : ''}
+        </div>
+        <small>${esc(label)} ${pct}%${speed ? ` · ${esc(speed)}` : ''}${task.error ? ` · ${esc(task.error)}` : ''}</small>
+      </div>`;
     }).join(''));
   }
 }
@@ -998,6 +1011,26 @@ async function handleHistoryAction(event) {
   }
 }
 
+async function handlePanAction(event) {
+  const button = event.target.closest?.('button[data-pan-action]');
+  if (!button) return;
+  const action = button.dataset.panAction;
+  const id = button.dataset.id;
+  if (!id) return;
+  if (action === 'cancel' && !window.confirm('取消这个网盘任务？已下载的部分不会保留。')) return;
+  const method = {pause: 'linkdown.panPause', resume: 'linkdown.panResume', cancel: 'linkdown.panCancel'}[action];
+  if (!method) return;
+  error('');
+  try {
+    const rows = await call(method, {id});
+    state.panTasks = Array.isArray(rows) ? rows : state.panTasks;
+    render();
+    poll();
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
 async function pasteFromClipboard() {
   const input = $('input');
   error('');
@@ -1182,6 +1215,7 @@ $('collection-source').onchange = async event => {
 };
 $('collection-download').onclick = downloadCollection;
 $('queue-entries').onclick = handleQueueAction;
+$('pan-tasks').onclick = handlePanAction;
 $('queue-resume').onclick = async () => {
   error('');
   try {

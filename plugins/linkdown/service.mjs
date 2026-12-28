@@ -529,6 +529,10 @@ export function createLinkdownService({
     } catch {}
   }
   pan.onEvent(event => {
+    if (event?.event === 'tasks') {
+      for (const task of event.data?.updated || []) recordPanDownload(task);
+      return;
+    }
     if (event?.event !== 'captcha') return;
     panAlert = '网盘操作需要验证码，当前版本暂不支持在页面内完成验证码；相关任务已取消，请稍后重试或在浏览器中打开链接';
     void cancelPendingCaptchas();
@@ -656,10 +660,13 @@ export function createLinkdownService({
     if (!row || typeof row !== 'object') return null;
     const id = String(row.id ?? '').trim();
     const url = typeof row.url === 'string' ? row.url.slice(0, MAX_URL) : '';
-    if (!id || !url) return null;
+    const kind = row.kind === 'pan' ? 'pan' : 'video';
+    if (!id || (!url && kind !== 'pan')) return null;
     const preferKind = ['video', 'audio'].includes(row.preferKind) ? row.preferKind : '';
     return {
       id,
+      kind,
+      taskId: String(row.taskId || '').slice(0, 200),
       url,
       title: String(row.title || '').slice(0, 300),
       platform: String(row.platform || '').slice(0, 80),
@@ -728,6 +735,43 @@ export function createLinkdownService({
     persistHistory();
   }
 
+  function recordPanDownload(task) {
+    if (!task || !task.id || !['completed', 'failed'].includes(task.status)) return;
+    if (task.status === 'failed' && Number(task.retryAt) > now()) return;
+    const id = `pan-${task.id}`;
+    const existingIndex = downloadHistory.findIndex(row => row.id === id);
+    if (existingIndex >= 0 && downloadHistory[existingIndex].state === 'done') return;
+    const filepath = String(task.filePath || '');
+    const existing = existingIndex >= 0 ? downloadHistory[existingIndex] : null;
+    const finishedAt = task.finishedAt
+      ? new Date(Number(task.finishedAt)).toISOString()
+      : (existing?.finishedAt || new Date(now()).toISOString());
+    const row = cleanHistoryRecord({
+      id,
+      kind: 'pan',
+      taskId: String(task.id),
+      url: '',
+      title: task.name || `${task.provider || '网盘'}下载`,
+      platform: task.provider || '',
+      state: task.status === 'completed' ? 'done' : 'error',
+      error: task.error || '',
+      filepath,
+      bytes: Number(task.size) > 0 ? Number(task.size) : Number(task.downloaded) || 0,
+      dir: task.saveDir || '',
+      finishedAt,
+    });
+    if (!row) return;
+    if (existingIndex >= 0) {
+      const changed = existing.state !== row.state || existing.error !== row.error ||
+        existing.bytes !== row.bytes || existing.filepath !== row.filepath || existing.dir !== row.dir;
+      if (!changed) return;
+      downloadHistory = downloadHistory.map((item, index) => index === existingIndex ? row : item);
+    } else {
+      downloadHistory = [row, ...downloadHistory].slice(0, 200);
+    }
+    persistHistory();
+  }
+
   function openHistoryFolder(id) {
     const row = downloadHistory.find(item => item.id === String(id));
     if (!row) throw Error('下载记录不存在');
@@ -786,6 +830,14 @@ export function createLinkdownService({
   async function retryDownload(id) {
     const row = downloadHistory.find(item => item.id === String(id));
     if (!row) throw Error('下载记录不存在');
+    if (row.kind === 'pan') {
+      const rows = await listTasks();
+      const task = rows.find(item => String(item.id) === row.taskId);
+      if (!task) throw Error('网盘任务已不存在，请重新打开分享下载');
+      if (!['failed', 'paused'].includes(task.status)) throw Error('当前网盘任务不能重试');
+      await resumePanTask(row.taskId);
+      return view();
+    }
     if (row.preferKind === 'audio' || Number.isInteger(row.preferRes)) {
       enqueueVideos({
         items: [{url: row.url, title: row.title}],
@@ -1222,8 +1274,39 @@ export function createLinkdownService({
     };
   }
 
-  function listTasks() {
-    return panCall('listTasks');
+  function cleanPanTaskId(id) {
+    const text = String(id ?? '').trim();
+    if (!text) throw linkdownError('网盘任务无效');
+    return text.slice(0, 200);
+  }
+
+  async function listTasks() {
+    const rows = await panCall('listTasks');
+    for (const task of Array.isArray(rows) ? rows : []) recordPanDownload(task);
+    return rows;
+  }
+
+  async function pausePanTask(id) {
+    panAlert = '';
+    await panCall('pause', {id: cleanPanTaskId(id)}, 15000);
+    return listTasks();
+  }
+
+  async function resumePanTask(id) {
+    panAlert = '';
+    await panCall('resume', {id: cleanPanTaskId(id)}, 15000);
+    return listTasks();
+  }
+
+  async function cancelPanTask(id) {
+    panAlert = '';
+    const taskId = cleanPanTaskId(id);
+    await panCall('removeMany', {ids: [taskId], deleteFile: false}, 15000);
+    const historyId = `pan-${taskId}`;
+    const before = downloadHistory.length;
+    downloadHistory = downloadHistory.filter(row => row.id !== historyId);
+    if (downloadHistory.length !== before) persistHistory();
+    return listTasks();
   }
 
   function cloudLoginStatus() {
@@ -1862,6 +1945,9 @@ export function createLinkdownService({
     closeShare,
     addShareTasks,
     listTasks,
+    pausePanTask,
+    resumePanTask,
+    cancelPanTask,
     cloudAccounts,
     cloudTempInfo,
     cleanCloudTemp,
