@@ -1309,6 +1309,12 @@ export function createLinkdownService({
     return listTasks();
   }
 
+  async function clearPanCompleted() {
+    panAlert = '';
+    await panCall('clearCompleted', {}, 30000);
+    return listTasks();
+  }
+
   function cloudLoginStatus() {
     const {qrId, ...rest} = cloudLogin;
     return {...rest};
@@ -1948,6 +1954,7 @@ export function createLinkdownService({
     pausePanTask,
     resumePanTask,
     cancelPanTask,
+    clearPanCompleted,
     cloudAccounts,
     cloudTempInfo,
     cleanCloudTemp,

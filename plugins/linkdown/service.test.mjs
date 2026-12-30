@@ -1257,6 +1257,10 @@ test('网盘任务支持暂停继续取消并写入下载记录', async () => {
           tasks = [];
           return null;
         }
+        if (message.method === 'clearCompleted') {
+          tasks = tasks.filter(task => task.status !== 'completed');
+          return null;
+        }
         return null;
       }),
     });
@@ -1288,9 +1292,13 @@ test('网盘任务支持暂停继续取消并写入下载记录', async () => {
     assert.equal(tasks[0].status, 'queued');
     await service.cancelPanTask('pan-1');
     assert.equal(tasks.length, 0);
+    tasks = [{id: 'pan-2', name: 'done.bin', status: 'completed', size: 5, downloaded: 5, saveDir: downloadDir, filePath: path.join(downloadDir, 'done.bin')}];
+    const afterClear = await service.clearPanCompleted();
+    assert.equal(afterClear.length, 0);
     assert.ok(calls.includes('pause'));
     assert.ok(calls.includes('resume'));
     assert.ok(calls.includes('removeMany'));
+    assert.ok(calls.includes('clearCompleted'));
     await service.stop();
   } finally {
     fs.rmSync(data, {recursive: true, force: true});

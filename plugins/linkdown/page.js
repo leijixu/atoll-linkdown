@@ -498,6 +498,8 @@ function render() {
   }
 
   if (state.panTasks.length) {
+    const hasCompleted = state.panTasks.some(task => task.status === 'completed');
+    $('pan-clear-completed').classList.toggle('hidden', !hasCompleted);
     replaceEntries('pan-tasks', state.panTasks.map(task => {
       const pct = task.size > 0 ? Math.round(task.downloaded / task.size * 100) : 0;
       const label = {queued: '排队中', running: '下载中', paused: '已暂停', completed: '已完成', failed: '失败'}[task.status] || task.status;
@@ -515,6 +517,9 @@ function render() {
         <small>${esc(label)} ${pct}%${speed ? ` · ${esc(speed)}` : ''}${task.error ? ` · ${esc(task.error)}` : ''}</small>
       </div>`;
     }).join(''));
+  } else {
+    $('pan-clear-completed').classList.add('hidden');
+    replaceEntries('pan-tasks', '');
   }
 }
 
@@ -1031,6 +1036,18 @@ async function handlePanAction(event) {
   }
 }
 
+async function clearPanCompleted() {
+  if (!window.confirm('清空已完成的网盘任务？只清任务列表，不删除已下载的文件。')) return;
+  error('');
+  try {
+    const rows = await call('linkdown.panClearCompleted');
+    state.panTasks = Array.isArray(rows) ? rows : state.panTasks.filter(task => task.status !== 'completed');
+    render();
+  } catch (reason) {
+    error(reason.message);
+  }
+}
+
 async function pasteFromClipboard() {
   const input = $('input');
   error('');
@@ -1216,6 +1233,7 @@ $('collection-source').onchange = async event => {
 $('collection-download').onclick = downloadCollection;
 $('queue-entries').onclick = handleQueueAction;
 $('pan-tasks').onclick = handlePanAction;
+$('pan-clear-completed').onclick = clearPanCompleted;
 $('queue-resume').onclick = async () => {
   error('');
   try {

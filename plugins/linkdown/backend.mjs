@@ -55,6 +55,7 @@ createPlugin({
     'linkdown.panPause': params => service.pausePanTask(params.id),
     'linkdown.panResume': params => service.resumePanTask(params.id),
     'linkdown.panCancel': params => service.cancelPanTask(params.id),
+    'linkdown.panClearCompleted': () => service.clearPanCompleted(),
     'linkdown.chooseFolder': () => service.chooseFolder(),
     'linkdown.saveSettings': params => service.updateSettings(params ?? {}),
     'linkdown.setCookieBrowser': params => service.setCookieBrowser(String(params.browser ?? '')),
