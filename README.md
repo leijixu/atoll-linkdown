@@ -56,6 +56,13 @@ ffmpeg runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStat
 
 需要 Node.js 24、PowerShell，以及构建 sidecar 所需的 Go / Python / ffmpeg 环境。
 
+前端页面回归测试（首次需 `npm install` 安装仅开发用的 jsdom）：
+
+```powershell
+npm install
+node --test plugins/linkdown/page.test.mjs
+```
+
 ```powershell
 # 1. 构建 sidecar 到 plugins/linkdown/service/
 pwsh -File plugins\linkdown\tools\build-pan-engine.ps1 `

@@ -1,0 +1,9 @@
+{
+  "name": "atoll-linkdown-tools",
+  "version": "0.0.0",
+  "private": true,
+  "description": "构建与测试工具（devDependencies 仅用于前端页面回归测试，不进入发布包）",
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}
