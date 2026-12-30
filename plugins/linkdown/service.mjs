@@ -833,8 +833,13 @@ export function createLinkdownService({
     if (row.kind === 'pan') {
       const rows = await listTasks();
       const task = rows.find(item => String(item.id) === row.taskId);
-      if (!task) throw Error('网盘任务已不存在，请重新打开分享下载');
-      if (!['failed', 'paused'].includes(task.status)) throw Error('当前网盘任务不能重试');
+      if (!task) {
+        // 任务已被清空或引擎重启丢失：删掉这条死记录，避免“重试”永远失败。
+        downloadHistory = downloadHistory.filter(item => item.id !== row.id);
+        persistHistory();
+        throw linkdownError('原网盘任务已不存在，已移除这条记录，请重新打开分享下载');
+      }
+      if (!['failed', 'paused'].includes(task.status)) throw linkdownError('当前网盘任务不能重试');
       await resumePanTask(row.taskId);
       return view();
     }

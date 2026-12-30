@@ -1305,6 +1305,67 @@ test('网盘任务支持暂停继续取消并写入下载记录', async () => {
   }
 });
 
+test('网盘任务失败路径：暂停报错透传、清空空任务报错、未来重试失败不记历史', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-pan-fail-'));
+  let tasks = [{id: 'x', provider: 'baidu', name: 'a.bin', status: 'failed', size: 5, downloaded: 0, retryAt: Date.now() + 60000, saveDir: data, filePath: path.join(data, 'a.bin')}];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: data,
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'listTasks') return tasks;
+        if (message.method === 'pause') throw Error('磁盘忙，稍后再试');
+        if (message.method === 'clearCompleted') throw Error('引擎拒绝清理');
+        return null;
+      }),
+    });
+    await service.start();
+    await service.listTasks();
+    // 等待自动重试的失败任务不写入历史
+    assert.equal(service.view().history.some(row => row.id === 'pan-x'), false);
+    await assert.rejects(service.pausePanTask('x'), error => /磁盘忙/.test(error.message) && error.code === 'LINKDOWN_FAILED');
+    await assert.rejects(service.clearPanCompleted(), /引擎拒绝清理/);
+    await assert.rejects(service.pausePanTask('  '), /网盘任务无效/);
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
+test('网盘任务重试：任务不存在时移除死记录；非失败/暂停不可重试', async () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-pan-retry-'));
+  let tasks = [{id: 't1', provider: 'baidu', name: 'gone.bin', status: 'failed', size: 5, downloaded: 0, saveDir: data, filePath: path.join(data, 'gone.bin')}];
+  try {
+    const service = createLinkdownService({
+      context: {dataDirectory: data},
+      paths: {linkCore: 'link-core.exe', panEngine: 'pan-engine.exe'},
+      initialDownloadDir: data,
+      spawnImpl: () => makePanChild(message => {
+        if (message.method === 'listTasks') return tasks;
+        if (message.method === 'resume') return null;
+        return null;
+      }),
+    });
+    await service.start();
+    await service.listTasks();
+    assert.ok(service.view().history.some(row => row.id === 'pan-t1'), '失败任务应先写入历史');
+
+    // 任务仍在运行：不可重试
+    tasks = [{id: 't1', provider: 'baidu', name: 'gone.bin', status: 'running', size: 5, downloaded: 2}];
+    await service.listTasks();
+    await assert.rejects(service.retryDownload('pan-t1'), /不能重试/);
+
+    // 任务被清空：重试应移除死记录并报错
+    tasks = [];
+    await assert.rejects(service.retryDownload('pan-t1'), /已不存在|重新打开分享/);
+    assert.equal(service.view().history.some(row => row.id === 'pan-t1'), false);
+    await service.stop();
+  } finally {
+    fs.rmSync(data, {recursive: true, force: true});
+  }
+});
+
 test('网盘扫码登录可取消并停止后台轮询', async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'atoll-linkdown-cloud-cancel-'));
   let polls = 0;
