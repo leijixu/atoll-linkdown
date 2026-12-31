@@ -1,6 +1,6 @@
 # Atoll Linkdown
 
-第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.4.14` npm 包，不是 Atoll 官方插件。
+第三方 Atoll 插件，插件 ID：`leijixu.linkdown`。当前维护 `0.1.0` 完整包和 `0.4.15` npm 包，不是 Atoll 官方插件。
 
 ## 上游与归属
 
@@ -44,11 +44,12 @@
 - `0.4.12`：修复 0.4.11 的 `pan-engine` 构建补丁实际被 Git 跳过的问题；重新构建带补丁的 sidecar，并补上百度临时转存串行化、设置页临时副本数量/大小显示。真实百度非会员大文件 `54,904,280 B` 已转存下载成功。发布 tarball `37,202,095 B`，SHA-256 `207a5e2e33bd8adc182bed2409f11c9a962f83cb904e8dad2fea26d740cd974a`。
 - `0.4.13`：设置页新增百度临时副本“清理临时副本”入口，确认后只清理 `/PanDL临时转存（可删除）` 中未被未完成任务引用的文件；真实清理 `2` 个 / `109,808,560 B` 后复查为 `0`。发布 tarball `37,205,868 B`，SHA-256 `bc4c4030c75f2211ce29117cd56409c7cf00119e64be80b2d02bd7d0eb4e3405`。
 - `0.4.14`：补齐百度/夸克网盘任务控制与下载记录——任务卡片支持暂停、继续、失败重试、取消，完成后写入下载记录；清理失败任务临时副本、提高百度目录分页上限。发布 tarball `37,207,933 B`，SHA-256 `5bf1f0820cd39f073671aa91701fd1ba9e5ea92da85f01296b36b82409f01fe0`。
+- `0.4.15`：网盘任务新增“清空已完成”（`clearCompleted`）；修复网盘记录对应任务丢失时的死重试（自动移除旧记录并提示重新打开分享）；新增 jsdom 页面回归 5 项与网盘失败路径回归 2 项。发布 tarball `37,208,365 B`，SHA-256 `a4d12e1f72e85ded504c9828ed416a66f656da871dd5bba39a82e61381d9063a`。
 - npm 候选包不包含 ffmpeg，只用于验证分发和安装链路。需要音视频合并、剪辑或转码的视频下载仍依赖后续的首装 runtime；方案见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
 隔离宿主验收使用 [`docs/testing/atoll-thirdparty-npm.md`](docs/testing/atoll-thirdparty-npm.md)，不要对真实 `.atoll` home 手工改配置。第三方插件没有官方 catalog 的自动更新保证。
 
-验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)、[`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)、[`docs/releases/0.2.8.md`](docs/releases/0.2.8.md)、[`docs/releases/0.2.9.md`](docs/releases/0.2.9.md)、[`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)、[`docs/releases/0.4.0.md`](docs/releases/0.4.0.md)、[`docs/releases/0.4.1.md`](docs/releases/0.4.1.md)、[`docs/releases/0.4.2.md`](docs/releases/0.4.2.md)、[`docs/releases/0.4.3.md`](docs/releases/0.4.3.md)、[`docs/releases/0.4.4.md`](docs/releases/0.4.4.md)、[`docs/releases/0.4.5.md`](docs/releases/0.4.5.md)、[`docs/releases/0.4.6.md`](docs/releases/0.4.6.md)、[`docs/releases/0.4.7.md`](docs/releases/0.4.7.md)、[`docs/releases/0.4.8.md`](docs/releases/0.4.8.md)、[`docs/releases/0.4.9.md`](docs/releases/0.4.9.md)、[`docs/releases/0.4.10.md`](docs/releases/0.4.10.md)、[`docs/releases/0.4.11.md`](docs/releases/0.4.11.md)、[`docs/releases/0.4.12.md`](docs/releases/0.4.12.md)、[`docs/releases/0.4.13.md`](docs/releases/0.4.13.md) 和 [`docs/releases/0.4.14.md`](docs/releases/0.4.14.md)。
+验证记录见 [`docs/releases/0.1.0.md`](docs/releases/0.1.0.md)、[`docs/releases/0.2.0.md`](docs/releases/0.2.0.md)、[`docs/releases/0.2.1.md`](docs/releases/0.2.1.md)、[`docs/releases/0.2.2.md`](docs/releases/0.2.2.md)、[`docs/releases/0.2.3.md`](docs/releases/0.2.3.md)、[`docs/releases/0.2.4.md`](docs/releases/0.2.4.md)、[`docs/releases/0.2.5.md`](docs/releases/0.2.5.md)、[`docs/releases/0.2.6.md`](docs/releases/0.2.6.md)、[`docs/releases/0.2.7.md`](docs/releases/0.2.7.md)、[`docs/releases/0.2.8.md`](docs/releases/0.2.8.md)、[`docs/releases/0.2.9.md`](docs/releases/0.2.9.md)、[`docs/releases/0.3.0.md`](docs/releases/0.3.0.md)、[`docs/releases/0.4.0.md`](docs/releases/0.4.0.md)、[`docs/releases/0.4.1.md`](docs/releases/0.4.1.md)、[`docs/releases/0.4.2.md`](docs/releases/0.4.2.md)、[`docs/releases/0.4.3.md`](docs/releases/0.4.3.md)、[`docs/releases/0.4.4.md`](docs/releases/0.4.4.md)、[`docs/releases/0.4.5.md`](docs/releases/0.4.5.md)、[`docs/releases/0.4.6.md`](docs/releases/0.4.6.md)、[`docs/releases/0.4.7.md`](docs/releases/0.4.7.md)、[`docs/releases/0.4.8.md`](docs/releases/0.4.8.md)、[`docs/releases/0.4.9.md`](docs/releases/0.4.9.md)、[`docs/releases/0.4.10.md`](docs/releases/0.4.10.md)、[`docs/releases/0.4.11.md`](docs/releases/0.4.11.md)、[`docs/releases/0.4.12.md`](docs/releases/0.4.12.md)、[`docs/releases/0.4.13.md`](docs/releases/0.4.13.md)、[`docs/releases/0.4.14.md`](docs/releases/0.4.14.md) 和 [`docs/releases/0.4.15.md`](docs/releases/0.4.15.md)。
 
 ffmpeg runtime 资产构建器、SHA-256 校验安装器、`linkdown.runtimeStatus` 查询、`linkdown.runtimeInstall` 后台安装任务和 `link-core --ffmpeg-dir` 已经实现。插件页会显示 runtime 状态、体积、下载进度和错误重试；不会在解析、Mega 或启动时自动下载。公共 runtime 资产和完整对应源码已在 `v0.2.1` 发布并完成公网下载验收。当前实现与测试入口见 [`docs/design/ffmpeg-runtime.md`](docs/design/ffmpeg-runtime.md)。
 
@@ -82,9 +83,9 @@ node tools\verify-release.mjs --dist G:\atoll-linkdown\.work\release\dist
 
 # 3. 无 ffmpeg 的 npm 候选包
 node tools\build-npm-candidate.mjs `
-  --out G:\atoll-linkdown\.work\candidates\v0.4.14 `
+  --out G:\atoll-linkdown\.work\candidates\v0.4.15 `
   --linkdown plugins\linkdown\service `
-  --version 0.4.14
+  --version 0.4.15
 ```
 
 完整包内包含 `linkdown.atoll-plugin`、`stable.json` 和 `SHA256SUMS.txt`。npm 候选包是 Atoll 第三方通道要求的 `package/plugin.json` 结构，并在打包后自动校验清单、摘要和“无 ffmpeg”约束。sidecar 二进制不进入 git。
